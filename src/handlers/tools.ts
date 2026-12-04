@@ -1,0 +1,1818 @@
+import { extensionReadProperties } from './extension-input.js';
+
+/** Intent-based tool schemas; BTP omits classic object types and adjusts descriptions. */
+
+import {
+  ATC_BATCH_MAX_OBJECTS,
+  ATC_BATCH_NAME_MAX_LENGTH,
+  ATC_BATCH_NAME_PATTERN,
+  ATC_BATCH_TYPES,
+} from '../adt/atc-batch.js';
+import { ATC_MARKER_PATTERN, ATC_PROPOSAL_ACTION, ATC_WORKLIST_ID_PATTERN } from '../adt/atc-exemption-proposal.js';
+import { KTD_SHORT_TEXT_MAX_LENGTH } from '../adt/ddic-xml.js';
+import { TEXT_ELEMENT_PARTS } from '../adt/text-elements.js';
+import type { ResolvedFeatures } from '../adt/types.js';
+import { MAX_GREP_PATTERN_LENGTH } from '../context/grep.js';
+import type { ServerConfig } from '../server/types.js';
+import { API_RELEASE_FIELDS } from './api-release-fields.js';
+import * as DtelFields from './data-element-fields.js';
+import { SAPDIAGNOSE_ADDITIONAL_INPUTS } from './diagnose-fields.js';
+import { dumpFiltersJson } from './dump-filter-inputs.js';
+import * as FuncProcessing from './function-processing.js';
+import { getHyperfocusedToolDefinition } from './hyperfocused.js';
+import { CLASS_WRITE_INCLUDES } from './object-types.js';
+import { createQueryDefinition } from './query-tool.js';
+import { addLiveRelationsDefinition } from './relation-tool.js';
+import {
+  TABLE_TYPE_BATCH_TOOL_PROPERTIES,
+  TABLE_TYPE_DIMENSION_TOOL_PROPERTIES,
+  TABLE_TYPE_TOOL_PROPERTIES,
+} from './table-type-fields.js';
+import { SAPWRITE_DESC_BTP, SAPWRITE_DESC_ONPREM } from './tool-descriptions.js';
+import {
+  ATC_BATCH_TYPES_BTP,
+  isGitToolVisible,
+  SAPCONTEXT_TYPES_BTP,
+  SAPCONTEXT_TYPES_ONPREM,
+  SAPREAD_TYPES_BTP,
+  SAPREAD_TYPES_ONPREM,
+  SAPWRITE_BATCH_TYPES,
+  SAPWRITE_TYPES_BTP,
+  SAPWRITE_TYPES_ONPREM,
+} from './tool-registry.js';
+import { BATCH_CREATE_MAX_OBJECTS } from './write/batch-results.js';
+
+/** MCP tool behavior annotations (a subset of the spec; all optional, all advisory hints). */
+export interface ToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+  title?: string;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: ToolAnnotations;
+}
+
+export interface ToolDefinitionOptions {
+  nullableOptionals?: boolean;
+  discoveryMap?: ReadonlyMap<string, string[]>;
+}
+
+/**
+ * Read-only / destructive hints for standard tools, required by the Claude Desktop Extensions Directory.
+ * Hyperfocused mode stays unannotated because it can both read and write.
+ *
+ * Keep hints consistent with ACTION_POLICY; tool-annotations.test.ts derives expected values.
+ * SAPLint mutates formatter settings; SAPWrite/SAPTransport/SAPGit can delete or unlink objects.
+ */
+const TOOL_ANNOTATIONS: Record<string, ToolAnnotations> = {
+  // Read-only: every action is non-mutating.
+  SAPRead: { readOnlyHint: true },
+  SAPSearch: { readOnlyHint: true },
+  SAPNavigate: { readOnlyHint: true },
+  SAPQuery: { readOnlyHint: true },
+  SAPContext: { readOnlyHint: true },
+  // Mutating, non-destructive (no delete action).
+  // SAPDiagnose.apply_quickfix is a write/Update action, so the tool is not read-only.
+  SAPDiagnose: { readOnlyHint: false, destructiveHint: false },
+  SAPLint: { readOnlyHint: false, destructiveHint: false },
+  SAPActivate: { readOnlyHint: false, destructiveHint: false },
+  // Mutating AND destructive (delete / unlink / overwriting actions).
+  SAPWrite: { readOnlyHint: false, destructiveHint: true },
+  SAPTransport: { readOnlyHint: false, destructiveHint: true },
+  SAPGit: { readOnlyHint: false, destructiveHint: true },
+  SAPManage: { readOnlyHint: false, destructiveHint: true },
+};
+
+/** Check if tools should use BTP-adapted definitions */
+function isBtpMode(config: ServerConfig): boolean {
+  return config.systemType === 'btp';
+}
+
+const SAPREAD_DESC_ONPREM =
+  'Read SAP ABAP source/metadata. DDIC metadata: omit format. ' +
+  'ENHS: active BAdI spot definitions, interfaces and filters. SHLP: active partial interface metadata; missing headers/assignments/appends are explicit. No drafts or source formats. ' +
+  'For specs, reviews or pre-change context, prefer SAPContext first. ' +
+  'TABLE_QUERY: filter with where, data preview required; CDS needs SAP_BASIS 752+. TABLE_CONTENTS: unfiltered preview. INACTIVE_OBJECTS: no name. TABL/DTT: technical settings. ' +
+  'SYNTAX: read-only check (objectType+name, optional source). Global class declaration/implementation: MAIN (omit include). definitions/implementations contain local helpers.';
+
+const SAPREAD_DESC_BTP =
+  'Read ABAP source, metadata and syntax on BTP. For specs, reviews or pre-change context, prefer SAPContext first. DDIC metadata: omit format. Structured source reads: CLAS only. ' +
+  'Types: CLAS, INTF, FUNC (released/custom only), FUGR (released/custom only), DDLS (primary data model on BTP), DCLS, DDLX, BDEF, SRVD, SRVB, XSLT, SKTD/KTD (KTD aliases SKTD), TABL (custom tables AND structures — no separate STRU type), TABL/DTT (technical settings), TTYP, DOMA, DTEL, TABLE_CONTENTS (custom tables + released CDS only; standard tables blocked), TABLE_QUERY (multi-column WHERE on custom tables + released CDS; needs SAP_BASIS 752+), DEVC, SYSTEM, COMPONENTS, MSAG (custom only), BSP, BSP_DEPLOY, API_STATE (contract states C0-C4; objectType for non-class), INACTIVE_OBJECTS (no name; pending-activation list), ENHO, ENHS (active BAdI spots), TRAN (native definition only). PROG/INCL/VIEW/TEXT_ELEMENTS/VARIANTS and VERSIONS/VERSION_SOURCE are unavailable on BTP. Use CLAS/IF_OO_ADT_CLASSRUN for console apps. ' +
+  'SYNTAX: read-only check (objectType+name, optional source). Global class declaration/implementation: MAIN (omit include). definitions/implementations contain local helpers. ' +
+  'grep: case-insensitive regex; returns matching lines, context and line numbers, with owning class/method for CLAS.';
+
+// ─── SAPContext Types ───────────────────────────────────────────────
+
+const SAPCONTEXT_DESC_ONPREM =
+  'SHLP: default/deps returns active partial interface metadata, as SAPRead; no KTD or dependency traversal. ' +
+  'Primary tool for understanding ABAP/CDS objects. KTD when available, then dependency contracts. Use SAPRead after SAPContext for exact source/methods/grep/drafts.\n\n' +
+  "Decision rule — pick the action from the user's question:\n" +
+  '- "What breaks if I change <CDS>?" / "Who consumes <I_*>?" / "Blast radius" → action="impact" (DDLS only).\n' +
+  '- "Which includes/appends extend <TABL>?" → action="structure", type="TABL".\n' +
+  '- "What does <object> do?" / "Explain" / "deps before editing" → action="deps" (default); type+name required.\n' +
+  '- "Find all callers of <object>" → action="usages" (live SAP where-used lookup).\n\n' +
+  'impact: upstream CDS dependencies, downstream where-used in RAP buckets, and sibling-consistency hints. Prefer it to SQL source scans. See action/options below.\n' +
+  'deps: target KTD when available + selected dependency contracts, derived from source (not SAP-native relationships or a complete inventory). Counts distinguish root candidates from recursive attempts. Standard helper names are filtered. For CDS, includes dependency DDL/field catalogs for cl_cds_test_environment.\n' +
+  'structure (TABL only): the DDIC include/append tree.';
+
+const SAPCONTEXT_DESC_BTP =
+  'Primary tool for understanding ABAP/CDS objects before specs, reviews, explanations, or changes (BTP ABAP Environment) — use instead of SAPRead when the user asks what an object does. Returns intent first (object KTD when available) then compressed dependency contracts.\n\n' +
+  "Decision rule — pick the action from the user's question:\n" +
+  '- "What breaks if I change <CDS>?" / "Who consumes <I_*>?" / "Blast radius" → action="impact" (DDLS only).\n' +
+  '- "Which includes/appends extend <TABL>?" → action="structure", type="TABL".\n' +
+  '- "What does <object> do?" / "Explain" / "deps before editing" → action="deps" (default); type+name required.\n\n' +
+  '- "Find all callers of <object>" → action="usages" (live SAP where-used lookup).\n\n' +
+  'impact (CDS blast-radius): upstream AST deps + downstream where-used classified into RAP buckets (projectionViews, bdefs, serviceDefinitions, serviceBindings, accessControls, metadataExtensions, abapConsumers, documentation, tables, other) + sibling-consistency hints; filters the noise that text-scanning with SAPQuery produces. Optional includeIndirect, siblingCheck, siblingMaxCandidates.\n' +
+  'deps: target KTD when available + selected dependency contracts, derived from source (not SAP-native relationships or a complete inventory). Counts distinguish root candidates from recursive attempts. On BTP, CL_ABAP_*/IF_ABAP_* and custom Z/Y are included.\n' +
+  'structure (TABL only): the DDIC include/append tree.\n\n' +
+  'Full detail: docs_page SAPContext.';
+
+// ─── SAPSearch ──────────────────────────────────────────────────────
+
+const SAPSEARCH_DESC_ONPREM =
+  'Search for ABAP objects, exact object-directory entries, or source code. Modes:\n' +
+  '1. Object search (default): name pattern with wildcards (*); returns type, name, package, description, ADT URI.\n' +
+  '2. TADIR lookup (searchType="tadir_lookup"): exact cross-package lookup of one or more names (prefer over long SAPQuery TADIR IN-lists).\n' +
+  '3. Source code search (searchType="source_code"): full-text search across source (SAP_BASIS ≥ 7.51).\n' +
+  "Tips: BOR objects appear as SOBJ; the uri field feeds SAPNavigate, objectType feeds SAPRead/SAPWrite/SAPActivate. Searches object NAMES only — for field names use SAPRead(type='DDLS', include='elements') or SAPQuery on DD03L.";
+
+const SAPSEARCH_DESC_BTP =
+  'Search for ABAP objects, exact object-directory entries, or source code (BTP ABAP Environment). Three modes:\n' +
+  '1. Object search (default): Search by name pattern with wildcards. Returns released SAP objects and custom Z/Y objects. Classic programs, includes, and DDIC views are not searchable on BTP.\n' +
+  '2. TADIR lookup (searchType="tadir_lookup"): Exact object lookup for one or more names via ADT repository quick search.\n' +
+  '3. Source code search (searchType="source_code"): Full-text search within ABAP source code.\n\n' +
+  "Tips: On BTP, focus on classes (CL_*), interfaces (IF_*), CDS views (I_*), and custom Z/Y objects.\n\nNote: Searches object names only (classes, CDS views, etc.) — field/column names are not searchable here. To find fields by name, use SAPRead(type='DDLS', include='elements') for CDS views.";
+
+// ─── SAPTransport ───────────────────────────────────────────────────
+const SAPTRANSPORT_DESC_ONPREM =
+  'Manage CTS transport requests (SE09/SE10). Actions: list (current user, modifiable), get (tasks + objects), ' +
+  'create (Workbench K or Customizing W; optional target), ' +
+  'release, delete, remove_object (keep the request), reassign (change owner), release_recursive (tasks then parent), ' +
+  'check (does a package need a transport — type, name, package), history (legacy name: current object lock plus assignment candidates — type, name; not complete transport history; read-only, no write scope needed). ' +
+  'IDs look like A4HK900123. Status: D/L=modifiable, O/P=releasing, R/N=released.';
+
+const SAPTRANSPORT_DESC_BTP =
+  'Manage transport requests (BTP ABAP Environment, SE09/SE10). Actions: list (current user, modifiable), get (tasks + objects), ' +
+  'create (Workbench K or Customizing W; optional target), ' +
+  'release, delete, remove_object (keep the request), reassign (change owner), release_recursive (tasks then parent), ' +
+  'check (does a package need a transport — type, name, package), history (legacy name: current object lock plus assignment candidates — type, name; not complete transport history; read-only). ' +
+  'On BTP, release triggers a gCTS push to the software-component Git repo; import is via Manage Software Components / cTMS, not this tool.';
+
+// ─── SAPManage ──────────────────────────────────────────────────────
+const SAPMANAGE_DESC_ONPREM =
+  'Probe and report SAP system capabilities. Use BEFORE operations that depend on optional features ' +
+  '(abapGit, RAP/CDS, HANA, UI5/Fiori, CTS transports, FLP). Also handles package (DEVC) lifecycle.\n\n' +
+  'Actions:\n' +
+  '- "features": cached feature status (fast, no round-trip; id, available, mode, probedAt). "probe": re-probe now (feature probes + auth + discovery refresh). "cache_stats": object cache health.\n' +
+  '- "create_package" / "delete_package" / "change_package": DEVC lifecycle via ADT packages API.\n' +
+  '- FLP read: flp_list_catalogs, flp_list_groups, flp_list_tiles (catalogId). FLP write: flp_create_catalog, flp_create_group, flp_create_tile, flp_add_tile_to_group, flp_delete_catalog. Classic designer tile/target-mapping model, deprecated since S/4HANA 2023; Work Zone exposure v2 needs LADIs (SAPRead type=UIAD).\n' +
+  '- "set_api_state": release/revoke an object\'s API release contract (objectUri, or name+objectType; apiState defaults RELEASED, contract defaults C1 — C0 for SRVD, C3 for classic views). Write counterpart of SAPRead(type="API_STATE").\n\n' +
+  'Returns features + systemType ("onprem"/"btp"); "available: false" means do NOT attempt dependent operations.';
+
+const SAPMANAGE_DESC_BTP =
+  'Probe and report SAP system capabilities (BTP ABAP Environment). ' +
+  'Returns feature status and system type. Also handles package (DEVC) lifecycle operations.\n\n' +
+  'Actions:\n' +
+  '- "features": Get cached feature status from last probe.\n' +
+  '- "probe": Re-probe the SAP system now (feature probes + discovery refresh).\n' +
+  '- "cache_stats": Show request-driven object cache health.\n' +
+  '- "create_package": Create a package (DEVC) via ADT packages API.\n' +
+  '- "delete_package": Delete an existing package.\n' +
+  '- FLP actions: flp_list_catalogs, flp_list_groups, flp_list_tiles, flp_create_catalog, flp_create_group, flp_create_tile, flp_add_tile_to_group, flp_delete_catalog. Classic designer model, deprecated since S/4HANA 2023 (successor: SAPRead type=UIAD).\n' +
+  '- "set_api_state": Release (or revoke) an object\'s API release contract for ABAP Cloud / Clean Core ' +
+  '(requires "objectUri", or "name" + "objectType"; "apiState" defaults to RELEASED, "contract" defaults to C1 — pass C0 for SRVD, C3 for classic views). The write counterpart of SAPRead(type="API_STATE").\n\n' +
+  'Returns JSON with features and systemType="btp". On BTP, RAP/CDS and transports are always available. ' +
+  'abapGit, UI5/BSP, and FLP customization may not be available depending on the BTP ABAP configuration.';
+
+const SAPMANAGE_ACTIONS_READ = [
+  'features',
+  'probe',
+  'cache_stats',
+  'flp_list_catalogs',
+  'flp_list_groups',
+  'flp_list_tiles',
+];
+const SAPMANAGE_ACTIONS_WRITE = [
+  'create_package',
+  'delete_package',
+  'change_package',
+  'flp_create_catalog',
+  'flp_create_group',
+  'flp_create_tile',
+  'flp_add_tile_to_group',
+  'flp_delete_catalog',
+  'set_api_state',
+];
+
+const SAPTRANSPORT_ACTIONS_READ = ['list', 'get', 'diff', 'check', 'history', 'layers', 'targets'];
+const SAPTRANSPORT_ACTIONS_WRITE = ['create', 'release', 'delete', 'remove_object', 'reassign', 'release_recursive'];
+
+const SAPGIT_ACTIONS_READ = ['list_repos', 'whoami', 'config', 'branches', 'history', 'objects', 'check'];
+const SAPGIT_ACTIONS_WRITE = [
+  'external_info',
+  'stage',
+  'clone',
+  'pull',
+  'push',
+  'switch_branch',
+  'create_branch',
+  'unlink',
+];
+
+const SAPGIT_DESC =
+  'Git reads and gated abapGit workflows. gCTS mutations are quarantined. ' +
+  'abapGit mutations need write/Git gates and allowedPackages ROOT/** or *; clone/pull evidence is unverified. external_info is gated HTTPS SAP egress.';
+
+// ─── SAPSearch Builder ─────────────────────────────────────────────
+
+/** Strip source_code-specific lines from a SAPSearch description when textSearch is unavailable */
+function stripSourceCodeLines(desc: string): string {
+  return desc
+    .split('\n')
+    .filter(
+      (line) =>
+        !line.includes('source_code') &&
+        !line.includes('Source code search') &&
+        !line.startsWith('2. Source code search') &&
+        !line.startsWith('3. Source code search'),
+    )
+    .join('\n')
+    .replace(
+      /, exact object-directory entries, or source code[^.]*\. Three modes:\n1\. Object search \(default\): /i,
+      '. ',
+    )
+    .replace(/ or search within source code[^.]*\. Two modes:\n1\. Object search \(default\): /i, '. ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function buildSAPSearchTool(btp: boolean, textSearchAvailable?: boolean): ToolDefinition {
+  // When textSearch is explicitly unavailable (probed and failed), hide source_code
+  const hideSourceCode = textSearchAvailable === false;
+
+  const baseDesc = btp ? SAPSEARCH_DESC_BTP : SAPSEARCH_DESC_ONPREM;
+  // Strip source_code lines from base description when hiding
+  const description = hideSourceCode ? stripSourceCodeLines(baseDesc) : baseDesc;
+
+  const properties: Record<string, unknown> = {
+    query: {
+      type: 'string',
+      description: hideSourceCode
+        ? 'Search pattern for object search, or comma/whitespace-separated names for tadir_lookup.'
+        : 'Search pattern. For object search: name pattern with wildcards (e.g., ZCL_ORDER*, Z*TEST*). For tadir_lookup: exact name or comma/whitespace-separated names. For source_code search: text string to find in source (e.g., cl_lsapi_manager, CALL FUNCTION).',
+    },
+    maxResults: {
+      type: 'number',
+      description: hideSourceCode
+        ? 'Maximum results (default 100)'
+        : 'Maximum results (default 100 for object, 50 for source_code)',
+    },
+  };
+
+  properties.searchType = {
+    type: 'string',
+    enum: hideSourceCode ? ['object', 'tadir_lookup'] : ['object', 'source_code', 'tadir_lookup'],
+    description: hideSourceCode
+      ? 'Search mode: "object" (default) searches by object name, "tadir_lookup" does exact cross-package object lookup.'
+      : 'Search mode: "object" (default) searches by object name, "source_code" searches within ABAP source code, "tadir_lookup" does exact cross-package object lookup.',
+  };
+  properties.names = {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'For tadir_lookup: exact object names to resolve across packages. Prefer this over long SAPQuery TADIR IN-lists.',
+  };
+  properties.objectTypes = {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'For tadir_lookup: optional ADT/TADIR type filters (e.g., TABL, DDLS, BDEF, SRVB, CLAS/OC).',
+  };
+  properties.objectType = {
+    type: 'string',
+    maxLength: 64,
+    description:
+      'Object search: SAP-side type filter before the result limit (e.g., UIAC, CLAS, CLAS/OC). Source search: type filter (e.g., PROG, CLAS, FUNC). For tadir_lookup: single type filter; use objectTypes for multiple.',
+  };
+  properties.source = {
+    type: 'string',
+    enum: ['adt', 'db', 'both'],
+    description:
+      'For tadir_lookup only: data source for the lookup. "adt" (default) uses the ADT info-system endpoint — workbench-resolvable objects only. ' +
+      '"db" issues SQL against table TADIR — also surfaces orphan/ghost rows from aborted create-delete cycles (requires sql scope and SAP_ALLOW_FREE_SQL=true). ' +
+      '"both" runs both paths and adds a "splitBrain" array listing names where the two sources disagree, plus a "warnings" array explaining each divergence (requires sql scope).',
+  };
+
+  if (!hideSourceCode) {
+    properties.packageName = { type: 'string', description: 'For source_code search: filter by package name' };
+  }
+
+  return {
+    name: 'SAPSearch',
+    description,
+    inputSchema: {
+      type: 'object',
+      properties,
+    },
+  };
+}
+
+// ─── GPT/OpenAI strict-mode nullable helper (issue #360) ────────────
+
+/** Add `null` to a property's `type` (string -> ["string","null"]). Per OpenAI's Structured
+ *  Outputs guide, null goes in `type` only, never into `enum`. */
+function makeNullableType(def: Record<string, unknown>): Record<string, unknown> {
+  const d = { ...def };
+  const t = d.type;
+  if (typeof t === 'string') {
+    if (t !== 'null') d.type = [t, 'null'];
+  } else if (Array.isArray(t) && !t.includes('null')) {
+    d.type = [...t, 'null'];
+  }
+  return d;
+}
+
+/**
+ * Recursively make every non-required property of a JSON-schema object nullable.
+ *
+ * This exists only for explicit OpenAI/Azure strict-mode compatibility (#360), where a strict
+ * function schema can force every optional field to be present and enum optionals then get
+ * fabricated values. Several MCP clients reject `type: ["x","null"]` unions, so the default
+ * visible schema stays plain for broad client compatibility (#520).
+ *
+ * Pure — returns a copy and does not mutate the input. Each object node's own `required` array
+ * decides what stays non-nullable, so top-level `action` and batch-item `type`/`name` remain plain.
+ */
+function makeOptionalPropertiesNullable(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(makeOptionalPropertiesNullable);
+  if (!node || typeof node !== 'object') return node;
+  const obj = node as Record<string, unknown>;
+  const result: Record<string, unknown> = { ...obj };
+  if (obj.type === 'object' && obj.properties && typeof obj.properties === 'object') {
+    const required = new Set(Array.isArray(obj.required) ? (obj.required as string[]) : []);
+    const newProps: Record<string, unknown> = {};
+    for (const [key, def] of Object.entries(obj.properties as Record<string, unknown>)) {
+      let processed = makeOptionalPropertiesNullable(def);
+      if (!required.has(key) && processed && typeof processed === 'object' && !Array.isArray(processed)) {
+        processed = makeNullableType(processed as Record<string, unknown>);
+      }
+      newProps[key] = processed;
+    }
+    result.properties = newProps;
+  }
+  if (obj.items !== undefined) result.items = makeOptionalPropertiesNullable(obj.items);
+  return result;
+}
+
+// ─── Main Tool Definitions ──────────────────────────────────────────
+
+/** Advertise the strictness the runtime enforces — the Zod schemas are `.strict()`, and JSON Schema means
+ *  the opposite when absent. Every return path goes through here. TOP-LEVEL ONLY: nested `objects[]`
+ *  items stay lenient, matching `.strict()`, which does not cascade (batch_create; #360). */
+function withStrictSchemas(tools: ToolDefinition[]): ToolDefinition[] {
+  for (const tool of tools) (tool.inputSchema as Record<string, unknown>).additionalProperties = false;
+  return tools;
+}
+
+export const ATC_CHECK_GUIDANCE =
+  '- "atc": ATC (name+type/DEVC tree or objects [{type,name}], max 20). Omit variant for system default; unknown variant errors. "atc_variants": read variants/default, optional variant name filter.\n' +
+  '- "atc_ci": BTP-only package ATC CI; on-prem: atc type DEVC.\n';
+export const ATC_PROPOSAL_GUIDANCE =
+  '- "atc": name+type (DEVC tree) or objects[] (max 20). Variant defaults; unknown fails. "atc_variants": read/filter by name.\n' +
+  '- "atc_exemption_proposal": worklistId + quickfixInfo as markerId.\n' +
+  '- "atc_ci": BTP only.\n';
+
+export function getToolDefinitions(
+  config: ServerConfig,
+  textSearchAvailable?: boolean,
+  resolvedFeatures?: Partial<ResolvedFeatures>,
+  options: ToolDefinitionOptions = {},
+): ToolDefinition[] {
+  // Hyperfocused mode: single universal SAP tool (~200 tokens).
+  if (config.toolMode === 'hyperfocused')
+    return withStrictSchemas([getHyperfocusedToolDefinition(config, resolvedFeatures)]);
+
+  const btp = isBtpMode(config);
+  const tools: ToolDefinition[] = [
+    {
+      name: 'SAPRead',
+      description: btp ? SAPREAD_DESC_BTP : SAPREAD_DESC_ONPREM,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: btp ? SAPREAD_TYPES_BTP : SAPREAD_TYPES_ONPREM,
+            description:
+              'TABL includes structures. KTD=SKTD; MESSAGES=MSAG. ' +
+              (btp ? '' : 'FTG2=FEATURE_TOGGLE. ') +
+              'SRVC: JSON model properties. SYNTAX: objectType+name. Server-driven: discovery-gated XML metadata, AFF JSON source; DTSC/DSFD/DTDC/DRTY use DDL text. ENQU: JSON. TYPE: classic TYPE-POOLS source. XSLT/VT: metadata + verbatim XML. TABL/DTI: TABLE~INDEX, prefers pending JSON. DTIX/DF: active DDL. SIA1/6/7: active catalog/app/assignment XML. ' +
+              'DESD external schema; EVTB/EVTO event binding/object; CSNM CSN model; COTA communication target; DTSC/DTDC static/dynamic cache; DSFD scalar function; UIAD launchpad descriptor; DRTY CDS type; APLO log object; SAJC/SAJT job catalog/template; RONT/NONT SAP object/node type; SFPF Adobe form object; PCFN predefined fields.',
+          },
+          name: { type: 'string', description: 'Repository object name' },
+          action: {
+            type: 'string',
+            enum: ['diff'],
+            description:
+              'Unified diff (from/to) saves fetching both sources. Source types only: PROG, CLAS, INTF, FUNC, FUGR, INCL, DDLS, DCLS, BDEF, SRVD, DDLX, TABL.',
+          },
+          from: {
+            type: 'string',
+            description:
+              'action="diff" OLD side: "active" (default), "inactive", a revision id from SAPRead(type="VERSIONS"), or a /sap/bc/adt/ revision URI.',
+          },
+          to: {
+            type: 'string',
+            description:
+              'action="diff" NEW side (default "inactive" = pending unactivated changes). Same values as from.',
+          },
+          fromLabel: {
+            type: 'string',
+            description: 'Old version display label only.',
+          },
+          toLabel: {
+            type: 'string',
+            description: 'New version display label only.',
+          },
+          include: {
+            type: 'string',
+            description:
+              'SRVB: service_info = URL, entity sets. TABL: indexes. CLAS: omit include or use main for global class; definitions/implementations are local helpers; macros/testclasses as named. Explicit include wins. ' +
+              'DDLS: elements returns field catalog (keys, aliases, associations, types). SFPF: layout|xdp downloads Adobe .xdp XML; xsd|schema downloads .xsd schema. VERSIONS CLAS: selects include history. BSP: case-sensitive path; name also accepts APP/path.' +
+              ' TRAN: transaction_definition = active native JSON. Send only type, name, include.' +
+              (btp ? '' : ' TEXT_ELEMENTS: symbols|selections|headings; omit for pool (CLAS: symbols).'),
+          },
+          group: {
+            type: 'string',
+            description:
+              'Function group of the function module for FUNC, VERSIONS, or API_STATE with objectType=FUNC. Auto-resolved via SAPSearch if omitted.',
+          },
+          method: {
+            type: 'string',
+            description:
+              'CLAS: method body; "*" lists methods. Without include, lhc_x~m/lcl_x~m use implementations, ltc_x~m testclasses, others MAIN. Explicit include wins. ' +
+              (btp ? '' : 'SOBJ: method implementation; omit for catalog.'),
+          },
+          methodView: {
+            type: 'string',
+            enum: ['signature'],
+            description:
+              'CLAS: own MAIN declaration with parameters/exceptions. Bare method only; no locals, interfaces, inheritance or other selectors. Omit for body.',
+          },
+          grep: {
+            type: 'string',
+            maxLength: MAX_GREP_PATTERN_LENGTH,
+            description:
+              'Case-insensitive regex; 1-based lines and ±3 context. Invalid regex becomes literal. CLAS shows owning class/method; include scopes a section. Incompatible with method. ' +
+              'Source types (CLAS, INTF, DDLS, DCLS, BDEF, SRVD, SRVB, SKTD/KTD, DDLX, TABL, TYPE' +
+              (btp ? '' : ', PROG, FUNC, FUGR, INCL, VIEW') +
+              ').',
+          },
+          ...extensionReadProperties,
+          lineStart: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'First line (1-based, inclusive); requires lineEnd. Text only: CLAS, INTF, DDLS, DCLS, BDEF, SRVD, DDLX, TABL, TYPE' +
+              (btp ? '' : ', PROG, FUNC, INCL') +
+              '. CLAS include supported. Excludes grep, method, diff, structured/editable output and signature/element extraction.',
+          },
+          lineEnd: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'Last source line (inclusive); requires lineStart. Clamped to the source end; a start beyond the source is an error.',
+          },
+          ...(btp
+            ? {}
+            : {
+                expand_includes: {
+                  type: 'boolean',
+                  description:
+                    'PROG/INCL/FUGR: add nested includes as "=== name ===" blocks; bounded, a closing note reports omissions. With grep: search all (FUGR: implied). No dynpros.',
+                },
+              }),
+          format: {
+            type: 'string',
+            enum: ['text', 'structured', 'editable'],
+            description:
+              'Default text. structured: CLAS metadata+includes (omit method), DEVC {objects,listing}, diff JSON. editable: fresh {source,sourceHash} for guarded SAPWrite; omit version/method/grep, select CLAS include.',
+          },
+          version: {
+            type: 'string',
+            enum: ['active', 'inactive', 'auto'],
+            description:
+              'Defaults active. Inactive may fall back to active. Auto selects developer view (default for DTEL/ENQU/XSLT/server-driven types). TYPE, XSLT and server-driven types reject unconfirmed explicit versions.',
+          },
+          includeSignature: {
+            type: 'boolean',
+            description:
+              'FUNC: JSON {source,signature,processingType?,updateTaskKind?}. Signature and descriptions come from source. Default false: raw source.',
+          },
+          force_refresh: {
+            type: 'boolean',
+            description:
+              'For source reads: bypass cached source and inactive-list state before reading. Use when you know the object changed outside ARC-1.',
+          },
+          maxRows: {
+            type: 'number',
+            description:
+              'Returned row cap for TABLE_CONTENTS/TABLE_QUERY (default 100, max 10,000; byte limit may apply sooner).',
+          },
+          maxResults: {
+            type: 'number',
+            description:
+              'DEVC output cap: default 200, clamp 1–1000. Metadata reports possible truncation; total/completeness unknown. Direct mode does not cap SAP responses.',
+          },
+          packageScope: {
+            type: 'string',
+            enum: ['direct'],
+            description:
+              'DEVC direct contents, no recursion/descriptions (16 folders/2 MiB/10s). Omit for indexed search.',
+          },
+          sqlFilter: {
+            type: 'string',
+            description:
+              'TABLE_CONTENTS condition expression only (no WHERE, no SELECT); broken on 758 (SAP expects SELECT). Use TABLE_QUERY where.',
+          },
+          objectType: {
+            type: 'string',
+            description:
+              'DEVC direct: exact folder (CLAS/OC, TABL/DS). SYNTAX: required type (CLAS, PROG, DDLS). API_STATE: inferred. VERSIONS: endpoint type; inferred from CL_/IF_/CX_, else PROG.' +
+              (btp ? '' : ' TEXT_ELEMENTS: PROG (default), CLAS or FUGR.'),
+          },
+          source: {
+            type: 'string',
+            description:
+              'SYNTAX only: proposed source to check without saving. Omit to check stored version (default active; inactive checks draft). Object must exist; version=auto is unsupported.',
+          },
+          versionUri: {
+            type: 'string',
+            description:
+              'VERSION_SOURCE: canonical source/revision URI from VERSIONS .revisions[].uri; rejects unrelated ADT endpoints, absolute URLs, traversal, queries, and fragments.',
+          },
+          columns: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'TABLE_QUERY only: columns to select (default all), e.g. ["MATNR","BWART"].',
+          },
+          where: {
+            type: 'array',
+            description:
+              'For TABLE_QUERY: structured WHERE conditions, ANDed together. Each item: {field, op, value?}. ' +
+              'Ops: =, <>, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL, IS NOT NULL; STARTS_WITH: literal prefix. Use <>; 758 rejects !=. ' +
+              'IN/NOT IN: bare comma-separated values, e.g. "261,262". ARC-1 quotes/escapes them; no subqueries. ' +
+              'Example: [{"field":"MATNR","op":"=","value":"300006888"},{"field":"BUDAT_MKPF","op":">=","value":"20250101"}].',
+            items: {
+              type: 'object',
+              properties: {
+                field: { type: 'string', description: 'SAP field name (uppercase)' },
+                op: { type: 'string', description: 'Comparison operator' },
+                value: { type: 'string', description: 'Value to compare (omit for IS NULL / IS NOT NULL)' },
+              },
+              required: ['field', 'op'],
+            },
+          },
+        },
+        required: ['type'],
+      },
+    },
+    buildSAPSearchTool(btp, textSearchAvailable),
+  ];
+
+  // Write tools — only registered when writes are enabled
+  if (config.allowWrites) {
+    let sapWriteDesc = btp ? SAPWRITE_DESC_BTP : SAPWRITE_DESC_ONPREM;
+    // Append package restriction info so the LLM knows its boundaries
+    if (config.allowedPackages.length > 0) {
+      const pkgList = config.allowedPackages.join(', ');
+      sapWriteDesc += ` Write access is restricted to packages: ${pkgList}.`;
+    }
+    const sapWriteTool: ToolDefinition = {
+      name: 'SAPWrite',
+      description: sapWriteDesc,
+      // Keep visible schemas on widely supported JSON Schema primitives. Runtime argument
+      // normalization still strips null-valued optionals from strict clients before Zod (#360).
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'create',
+              'update',
+              'delete',
+              'edit_method',
+              ...(btp ? [] : ['edit_unit', 'add_unit', 'edit_content']),
+              'edit_class_definition',
+              'add_method',
+              'edit_method_signature',
+              'delete_method',
+              'change_method_visibility',
+              'batch_create',
+              'scaffold_rap_handlers',
+              'generate_behavior_implementation',
+              'edit_text_symbols',
+              'generate',
+            ],
+            // This is where an LLM decides WHICH action to use, so every action gets a line —
+            // especially the destructive and refusing ones, whose behaviour is not guessable.
+            description:
+              'Write action. create/update/delete: whole-object writes (update replaces /source/main, or one class-local include when include= is set). ' +
+              'edit_method: replace a single method body — the token-cheap path for class edits. ' +
+              (btp
+                ? ''
+                : 'PROG/INCL: edit_unit replaces a FORM/MODULE; add_unit appends one; edit_content (also TABL) replaces one exact match and requires expectedSourceHash. ') +
+              'batch_create: create and activate many objects in one call; order is preserved, so list dependencies first. ' +
+              'Class surgery (CLAS, all on /source/main unless noted): edit_class_definition replaces the global DEFINITION block — or a class-local include when include= is set — and refuses a diff that would leave the class non-activatable; ' +
+              'add_method inserts a METHODS clause plus an empty IMPL stub (abstract=true skips the stub); ' +
+              'edit_method_signature rewrites one METHODS clause and leaves the body alone; ' +
+              'change_method_visibility moves a method to another section and preserves its body; ' +
+              'delete_method is destructive — it discards the body, so to re-section a method use change_method_visibility, never delete+add. ' +
+              'scaffold_rap_handlers / generate_behavior_implementation: derive behavior-pool handlers from a BDEF (the latter is the equivalent of Eclipse\'s "Generate Behavior Implementation").' +
+              (btp
+                ? ' edit_text_symbols: replace CLAS symbols (@MaxLength:NN\\nNNN=text; blank-line separated). Read first with SAPRead CLAS include=text_symbols; source="" clears the pool. Activates texts only.'
+                : ' edit_text_symbols: replace a CLAS/PROG/FUGR textpool part; read first, retain other entries. source="" clears it.') +
+              " generate: SAP's generator builds a whole RAP OData service (CDS, BDEF, class, SRVD, SRVB) from a table: type=TABL, name, generator; always dryRun=true first and show the user; source=JSON renames.",
+          },
+          type: {
+            type: 'string',
+            enum: btp ? SAPWRITE_TYPES_BTP : SAPWRITE_TYPES_ONPREM,
+            description: btp
+              ? 'Object type. Class-section surgery actions require type=CLAS. UIAD: checks AFF JSON; create honors header.abapLanguageVersion. Manual cloudDevelopment items are editable; generated items may be read-only.'
+              : 'Object type (for create/update/delete/edit_method/edit_unit/add_unit/edit_class_definition/add_method/edit_method_signature/delete_method/change_method_visibility). KTD aliases SKTD. Class-section surgery actions require CLAS. UIAD: validates AFF JSON and saves active; create honors header.abapLanguageVersion. Manual cloudDevelopment items are editable; generated items can be read-only. SOD1/SOD2: source is the SAPRead JSON or the fields to change; saved active.',
+          },
+          name: {
+            type: 'string',
+            // The action list lives in the action description; repeating it here cost wire bytes.
+            description: 'Object name.',
+          },
+          expectedSourceHash: {
+            type: 'string',
+            description:
+              (btp ? 'Optional' : 'Required for edit_content; otherwise optional') +
+              ' SHA-256 from SAPRead(format=editable) for the whole source/include. Refuses changes under the lock. Text-source updates and class/procedural edits only.',
+          },
+          expectedResultHash: { type: 'string' }, // dryRun resultHash; described under dryRun
+          source: {
+            type: 'string',
+            description: btp
+              ? 'ABAP source. create/update: full body. DDLS: type=DDLS; Cloud permits eligible `extend view entity`, not legacy `extend view`. edit_method: body. edit_class_definition without include=: only global CLASS…DEFINITION…ENDCLASS block (no IMPLEMENTATION); with include=: full replacement include. edit_method_signature: only new METHODS clause. Not used by add_method/delete_method/change_method_visibility (use `method`/`visibility`). SKTD/KTD: one "## <node>" section per node (any name or id the SAPRead node index lists); update MERGES, so unaddressed nodes keep their text; an unmatched node-shaped heading aborts it.'
+              : 'Source. create/update: full body. DDLS: type=DDLS for `extend view`/`extend view entity`; legacy needs a Standard ABAP package. edit_method: body. edit_unit/add_unit: complete FORM/MODULE. edit_class_definition without include=: only global CLASS…DEFINITION…ENDCLASS block (no IMPLEMENTATION); with include=: full replacement include. edit_method_signature: only METHODS clause. Not used by add_method/delete_method/change_method_visibility (use `method`/`visibility`). SKTD/KTD: one "## <node>" section per node (any name or id the SAPRead node index lists); update MERGES, so unaddressed nodes keep their text; an unmatched node-shaped heading aborts it.',
+          },
+          include: {
+            type: 'string',
+            enum: CLASS_WRITE_INCLUDES,
+            description:
+              'CLAS-ONLY. Do NOT send unless type=CLAS AND action is update / edit_method / edit_class_definition. OMIT it entirely for every other type and for delete / batch_create / add_method / edit_method_signature / delete_method / change_method_visibility (those use /source/main). Targets a class-local include: definitions (CCDEF), implementations (CCIMP), macros, testclasses. edit_method auto-detects it from the method specifier (lhc_*/lcl_* → implementations, ltc_* → testclasses), so you rarely pass it; use include=testclasses to create a new local test class. Whole-include writes auto-create a missing include and produce an inactive draft (read with SAPRead version="inactive" before activation).',
+          },
+          ...(btp
+            ? { textPart: { type: 'string', enum: ['symbols'] } }
+            : {
+                textPart: {
+                  type: 'string',
+                  enum: TEXT_ELEMENT_PARTS,
+                  description:
+                    'edit_text_symbols: symbols (default), selections (selection-screen labels), headings. CLAS: symbols only.',
+                },
+              }),
+          method: {
+            type: 'string',
+            description:
+              'edit_method/edit_method_signature/delete_method/change_method_visibility: the method NAME (e.g. "get_name", "zif_order~process", "lhc_project~approve_project"). add_method: the full METHODS clause as ABAP source. Local-class methods auto-route by prefix (lhc_*/lcl_* → implementations, ltc_* → testclasses); use the qualified <localclass>~<method> form when a bare name is ambiguous.',
+          },
+          ...(btp
+            ? {}
+            : {
+                oldContent: { type: 'string', description: 'edit_content: exact text to replace.' },
+                newContent: { type: 'string', description: 'edit_content: replacement; empty deletes.' },
+                unit: {
+                  type: 'string',
+                  description: 'edit_unit/add_unit: existing/new FORM or MODULE name (case-insensitive).',
+                },
+              }),
+          visibility: {
+            type: 'string',
+            enum: ['public', 'protected', 'private'],
+            description:
+              'For action=add_method: target visibility section to insert into (default "public"). For action=change_method_visibility: the TARGET section to move the method to (required). The target section header must already exist in the DEFINITION block — if not, ARC-1 refuses with a hint to use edit_class_definition first.',
+          },
+          abstract: {
+            type: 'boolean',
+            description:
+              'For action=add_method: when true, only the METHODS clause is inserted into DEFINITION; no METHOD/ENDMETHOD stub is added to IMPLEMENTATION. Default false (concrete method — DEFINITION + IMPL stub written atomically).',
+          },
+          bdefName: {
+            type: 'string',
+            description:
+              'For scaffold_rap_handlers: interface BDEF name whose actions/determinations/validations/authorizations define the required handlers (e.g. ZI_TRAVELREQ). For generate_behavior_implementation: optional override (default discovery reads the class rootEntityRef).',
+          },
+          autoApply: {
+            type: 'boolean',
+            description:
+              'For scaffold_rap_handlers: true inserts missing METHODS signatures + empty stubs and writes the class under one lock; false (default) returns a required-vs-missing report without modifying (preview, then re-run with autoApply=true). Not used by generate_behavior_implementation (use dryRun to preview there).',
+          },
+          targetAlias: {
+            type: 'string',
+            description:
+              'For scaffold_rap_handlers and generate_behavior_implementation: optional RAP entity alias filter (e.g., Travel, Segment) to scaffold only one handler class. When omitted, all entities declared in the BDEF are scaffolded. Case-insensitive.',
+          },
+          activate: {
+            type: 'boolean',
+            description:
+              'For generate_behavior_implementation: true (default) activates the class after writing; false writes source only. The known "Local classes of CL_ABAP_BEHAVIOR_HANDLER…" stale-active activation failure does not throw — it returns activation.success=false with a recovery hint.',
+          },
+          activateAtEnd: {
+            type: 'boolean',
+            description:
+              'For batch_create only. false (default): per-object inline activation in order. true: write all inactive drafts then one terminal activateBatch so SAP resolves cross-references between siblings — use for interdependent RAP stacks (TABL→DDLS→DCLS→BDEF→SRVD). A write-phase failure still breaks the loop; the terminal activate runs over the already-written subset.',
+          },
+          dryRun: {
+            type: 'boolean',
+            description:
+              'Preview, no write. Source update/class/procedural edits: no lock; returns diff, checks, sourceHash, resultHash; to write it, repeat without dryRun plus expectedSourceHash, expectedResultHash. RAP generation, SKTD: report only.',
+          },
+          generator: { type: 'string', enum: ['ui-service', 'webapi-service', 'smbc'] }, // generate
+          description: {
+            type: 'string',
+            description: 'Object description for create (default: name). Max 60 chars for most types.',
+          },
+          package: {
+            type: 'string',
+            description: 'Package for new objects (default $TMP).',
+          },
+          transport: {
+            type: 'string',
+            description: 'Required for non-$TMP packages. Find or create a request with SAPTransport (list/create).',
+          },
+          group: {
+            type: 'string',
+            description:
+              'FUNC: required for create; otherwise resolved. INCL: required for grouped create/delete; resolved for structural-include edits when omitted.',
+          },
+          ...(btp ? {} : FuncProcessing.FUNCTION_PROCESSING_TOOL_PROPERTIES),
+          dataType: { type: 'string', description: 'DOMA/DTEL: ABAP data type (e.g., CHAR, NUMC, DEC)' },
+          ...TABLE_TYPE_TOOL_PROPERTIES,
+          ...TABLE_TYPE_DIMENSION_TOOL_PROPERTIES,
+          length: { type: 'number', description: 'DOMA/DTEL: data type length' },
+          decimals: { type: 'number', description: 'DOMA/DTEL: decimal places' },
+          outputLength: { type: 'number', description: 'DOMA: output length' },
+          conversionExit: { type: 'string', description: 'DOMA: conversion exit (e.g., ALPHA)' },
+          signExists: { type: 'boolean', description: 'DOMA: signed values allowed' },
+          lowercase: { type: 'boolean', description: 'DOMA: lowercase characters allowed' },
+          fixedValues: {
+            type: 'array',
+            description: 'DOMA: fixed value ranges',
+            items: {
+              type: 'object',
+              properties: {
+                low: { type: 'string', maxLength: 10, description: 'Low value (required)' },
+                high: { type: 'string', maxLength: 10, description: 'High value for ranges (optional)' },
+                description: { type: 'string', maxLength: 60, description: 'Value description (optional)' },
+              },
+              required: ['low'],
+            },
+          },
+          valueTable: { type: 'string', description: 'DOMA: value table reference (e.g., T001)' },
+          typeKind: {
+            type: 'string',
+            enum: ['domain', 'predefinedAbapType'],
+            description: 'DTEL: type source (domain reference or predefined ABAP type)',
+          },
+          typeName: { type: 'string', description: 'DTEL: domain/type name reference (for typeKind=domain)' },
+          domainName: { type: 'string', description: 'DTEL: alias for typeName when referencing a domain' },
+          shortLabel: { type: 'string', description: 'DTEL: short field label' },
+          mediumLabel: { type: 'string', description: 'DTEL: medium field label' },
+          longLabel: { type: 'string', description: 'DTEL: long field label' },
+          headingLabel: { type: 'string', description: 'DTEL: heading field label' },
+          ...DtelFields.DATA_ELEMENT_TOOL_PROPERTIES,
+          searchHelp: { type: 'string', description: 'DTEL: search help name' },
+          searchHelpParameter: { type: 'string', description: 'DTEL: search help parameter' },
+          setGetParameter: { type: 'string', description: 'DTEL: SET/GET parameter ID' },
+          defaultComponentName: { type: 'string', description: 'DTEL: default component name' },
+          changeDocument: { type: 'boolean', description: 'DTEL: enable change document flag' },
+          messages: {
+            type: 'array',
+            description: 'MSAG: create; update merges by number',
+            items: {
+              type: 'object',
+              properties: {
+                number: { type: 'string', pattern: '^\\d{1,3}$' },
+                shortText: { type: 'string', description: 'Short text with &1, &2 placeholders' },
+              },
+              required: ['number', 'shortText'],
+            },
+          },
+          deleteMessages: {
+            type: 'array',
+            maxItems: 1000,
+            items: { type: 'string', pattern: '^\\d{1,3}$' },
+            description: 'MSAG update: existing numbers to delete.',
+          },
+          parameters: {
+            type: 'array',
+            description:
+              'FUNC: replace the source signature with these parameters; preserve the body. Omit to PUT source verbatim.',
+            items: {
+              type: 'object',
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: ['importing', 'exporting', 'changing', 'tables', 'exceptions', 'raising'],
+                  description: 'EXCEPTIONS/RAISING need only name; other kinds need type.',
+                },
+                name: { type: 'string', description: 'Parameter / exception name (uppercased on emit).' },
+                description: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: 60,
+                  description:
+                    'Importing/exporting/changing/tables short text: 1–60 printable characters in the original language; omit to preserve.',
+                },
+                type: {
+                  type: 'string',
+                  description:
+                    'Required except exceptions/raising. Bare STRING or REF TO CL_X, explicit TYPE STRING or TYPE REF TO CL_X, or LIKE ICON-NAME (obsolete).',
+                },
+                byValue: {
+                  type: 'boolean',
+                  description: 'Emit `VALUE(name)` wrapper. Default false (pass-by-reference).',
+                },
+                default: {
+                  type: 'string',
+                  description: 'Raw ABAP literal for IMPORTING/CHANGING, e.g. "\'X\'", "0", "SPACE".',
+                },
+                optional: { type: 'boolean', description: 'Emit `OPTIONAL` keyword.' },
+              },
+              required: ['kind', 'name'],
+            },
+          },
+          serviceDefinition: {
+            type: 'string',
+            description: 'SRVB or SFPF: RAP service definition name (SRVD) to bind as data provider/service',
+          },
+          bindingType: {
+            type: 'string',
+            description:
+              'SRVB: binding type — human-readable values like "ODataV4-UI", "OData V2 - Web API" are auto-normalized (sets odataVersion + category).',
+          },
+          odataVersion: {
+            type: 'string',
+            enum: ['V2', 'V4'],
+            description: 'SRVB: OData protocol version (default: V2). Overrides version inferred from bindingType.',
+          },
+          category: {
+            type: 'string',
+            enum: ['0', '1'],
+            description:
+              'SRVB: binding category (0=UI, 1=Web API; default: 0). Overrides category inferred from bindingType.',
+          },
+          version: { type: 'string', description: 'SRVB: service version number (default: 0001)' },
+          lintBeforeWrite: {
+            type: 'boolean',
+            description:
+              'Override server lint-before-write for this call (false skips it). Lint covers PROG/CLAS/INTF/FUNC and DDLS; other types rely on RAP preflight.',
+          },
+          preflightBeforeWrite: {
+            type: 'boolean',
+            description:
+              'Enable/disable deterministic RAP preflight checks (default true) — TABL/BDEF/DDLX static rules (curr/quan semantics, invalid BDEF enums, DDLX scope on 7.5x).',
+          },
+          checkBeforeWrite: {
+            type: 'boolean',
+            description:
+              'Override server check-before-write (default off). When true, runs a SAP syntax check and appends diagnostics to the response — the write is NOT blocked. Off by default (adds a round-trip; intermediate refactor writes legitimately trip transient dependency errors). Activation remains the definitive check.',
+          },
+          refObjectType: {
+            type: 'string',
+            description:
+              'SKTD/KTD create (required): parent ADT type+subtype, e.g. DDLS/DF, BDEF/BDO, SRVD/SRV, DEVC/K, SMBC/TYP (BCMO), RONT/ROT. CLAS/INTF/PROG use ABAP Doc.',
+          },
+          refObjectName: {
+            type: 'string',
+            description: 'SKTD/KTD create: name of the parent object the KTD documents (defaults to "name").',
+          },
+          refObjectDescription: {
+            type: 'string',
+            description: 'SKTD/KTD create: optional parent description; blank values are omitted.',
+          },
+          shortTexts: {
+            type: 'array',
+            description: `SKTD/KTD create/update: node = any name or id the SAPRead node index lists; text max ${KTD_SHORT_TEXT_MAX_LENGTH} UTF-16 units after whitespace normalization; empty clears; source optional.`,
+            items: {
+              type: 'object',
+              properties: {
+                node: { type: 'string', minLength: 1 },
+                text: { type: 'string' },
+              },
+              required: ['node', 'text'],
+            },
+          },
+          objects: {
+            type: 'array',
+            maxItems: BATCH_CREATE_MAX_OBJECTS,
+            items: {
+              type: 'object',
+              properties: {
+                type: {
+                  type: 'string',
+                  enum: btp ? SAPWRITE_BATCH_TYPES.btp : SAPWRITE_BATCH_TYPES.onprem,
+                  description: 'Use single create for server-driven types. TABL/DTT is update-only.',
+                },
+                name: { type: 'string', description: 'Object name' },
+                source: { type: 'string', description: 'ABAP source code (optional — some objects have no source)' },
+                description: { type: 'string', description: 'Object description (defaults to name if omitted)' },
+                package: {
+                  type: 'string',
+                  description: 'Object-specific package. Overrides top-level package for this item.',
+                },
+                transport: {
+                  type: 'string',
+                  description: 'Object-specific transport request. Overrides top-level transport for this item.',
+                },
+                ...(btp ? {} : FuncProcessing.FUNCTION_MODULE_BATCH_TOOL_PROPERTIES),
+                // DDIC metadata fields (DOMA/DTEL/TTYP/MSAG/SRVB) mirror the top-level SAPWrite
+                // params 1:1 — descriptions omitted here to keep the tools/list payload small (#520).
+                dataType: { type: 'string' },
+                ...TABLE_TYPE_BATCH_TOOL_PROPERTIES,
+                ...TABLE_TYPE_DIMENSION_TOOL_PROPERTIES,
+                length: { type: 'number' },
+                decimals: { type: 'number' },
+                outputLength: { type: 'number' },
+                conversionExit: { type: 'string' },
+                signExists: { type: 'boolean' },
+                lowercase: { type: 'boolean' },
+                fixedValues: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      low: { type: 'string', maxLength: 10 },
+                      high: { type: 'string', maxLength: 10 },
+                      description: { type: 'string', maxLength: 60 },
+                    },
+                    required: ['low'],
+                  },
+                },
+                valueTable: { type: 'string' },
+                typeKind: { type: 'string', enum: ['domain', 'predefinedAbapType'] },
+                typeName: { type: 'string' },
+                domainName: { type: 'string' },
+                shortLabel: { type: 'string' },
+                mediumLabel: { type: 'string' },
+                longLabel: { type: 'string' },
+                headingLabel: { type: 'string' },
+                ...DtelFields.DATA_ELEMENT_TOOL_PROPERTIES,
+                searchHelp: { type: 'string' },
+                searchHelpParameter: { type: 'string' },
+                setGetParameter: { type: 'string' },
+                defaultComponentName: { type: 'string' },
+                changeDocument: { type: 'boolean' },
+                messages: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { number: { type: 'string' }, shortText: { type: 'string' } },
+                    required: ['number', 'shortText'],
+                  },
+                },
+                serviceDefinition: { type: 'string' },
+                bindingType: { type: 'string' },
+                odataVersion: { type: 'string', enum: ['V2', 'V4'] },
+                category: { type: 'string', enum: ['0', '1'] },
+                version: { type: 'string' },
+              },
+              required: ['type', 'name'],
+            },
+            description:
+              'For batch_create: ordered list of objects to create+activate (each needs type, name, and source if applicable). Created in array order — dependencies first (TABL before DDLS, BDEF after DDLS). Item-level package/transport override the top-level. Use activateAtEnd=true for interdependent stacks.',
+          },
+        },
+        required: ['action'],
+      },
+    };
+    if (options.nullableOptionals) {
+      sapWriteTool.inputSchema = makeOptionalPropertiesNullable(sapWriteTool.inputSchema) as Record<string, unknown>;
+    }
+    tools.push(sapWriteTool);
+
+    tools.push({
+      name: 'SAPActivate',
+      description:
+        'Activate ABAP objects, single or batch. Type codes auto-normalized. REPT (PROG/PX) targets program text pools. ' +
+        'ALWAYS prefer batch activation for 2+ objects — pass an "objects" array of {type, name}: one round-trip, works for any mix (required for interdependent RAP stacks, useful for unrelated objects too). ' +
+        'publish_srvb/unpublish_srvb: publish or unpublish an OData service binding (SRVB).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['activate', 'publish_srvb', 'unpublish_srvb'],
+            description:
+              'Action to perform. "activate" (default): activate ABAP objects. ' +
+              '"publish_srvb": publish a service binding to make OData service available. ' +
+              '"unpublish_srvb": unpublish a service binding.',
+          },
+          name: { type: 'string', description: 'Object name (for single activation or publish/unpublish)' },
+          type: { type: 'string', description: 'Object type (PROG, CLAS, DDLS, DDLX, BDEF, SRVD, SRVB, etc.)' },
+          group: {
+            type: 'string',
+            description: 'Parent FUGR for FUNC or structural INCL; auto-resolved if omitted.',
+          },
+          version: { type: 'string', description: 'Service version for publish/unpublish (default: "0001")' },
+          service_type: {
+            type: 'string',
+            enum: ['odatav2', 'odatav4'],
+            description:
+              'OData service type for publish/unpublish routing. Auto-detected from SRVB metadata when omitted.',
+          },
+          preaudit: {
+            type: 'boolean',
+            description:
+              'Request pre-activation audit (default true) — SAP returns warnings/errors before activating. false skips it for speed.',
+          },
+          objects: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', description: 'Object type' },
+                name: { type: 'string', description: 'Object name' },
+                group: { type: 'string' },
+              },
+              required: ['type', 'name'],
+            },
+            description: 'Batch items; use for 2+ objects.',
+          },
+        },
+      },
+    });
+  }
+
+  tools.push({
+    name: 'SAPNavigate',
+    description: btp
+      ? 'Navigate code (BTP ABAP Environment): definitions, references, completion, hierarchy. references: where-used objects by default; detail=positions/snippets adds bounded native usages; objectType filters results (e.g. CLAS/OC); type+name replaces uri. Scope = released SAP + custom Z/Y. hierarchy queries SEOMETAREL: requires data/SQL opt-in + matching scope; otherwise inspect class MAIN with SAPRead. CDS (DDLS) impact: SAPContext(action="impact") classifies where-used into RAP buckets.'
+      : 'Navigate code: definitions, references, completion, hierarchy. references: where-used objects by default; detail=positions/snippets adds bounded native usages; objectType filters results (e.g. CLAS/OC, PROG/P); type+name replaces uri. hierarchy queries SEOMETAREL for superclass/interfaces/direct subclasses: requires data/SQL opt-in + matching scope; otherwise inspect class MAIN with SAPRead. CDS (DDLS) impact: SAPContext(action="impact") classifies where-used into RAP buckets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['definition', 'references', 'completion', 'hierarchy'],
+          description: 'Navigation action',
+        },
+        uri: {
+          type: 'string',
+          description: 'Definition/completion: source URI with line, column, source. References: uri or type+name.',
+        },
+        type: {
+          type: 'string',
+          description:
+            'Root object type, paired with name instead of uri (e.g. type="INTF"). Not the result-type filter.',
+        },
+        name: { type: 'string', description: 'Object name — alternative to uri for references.' },
+        objectType: {
+          type: 'string',
+          description:
+            'references RESULT filter, not the root type: CLAS/OC, PROG/P, FUGR/FF. Omit for all consumer types. A bare prefix ("CLAS") matches every subtype.',
+        },
+        packages: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 20,
+          items: { type: 'string', maxLength: 30 },
+          description:
+            'references: exact package names (e.g. ["$TMP"]); no wildcards or implicit subpackages. Native scope when available, otherwise local filtering.',
+        },
+        detail: {
+          type: 'string',
+          enum: ['objects', 'positions', 'snippets'],
+          description:
+            'references: objects (default), or expand at most 10 native nodes for positions/snippets. Method positions can be component-relative; inspect usageDetails limits.',
+        },
+        maxResults: {
+          type: 'number',
+          description: 'references: max entries (default 100, max 1000). "total" counts every match of the filter.',
+        },
+        line: { type: 'number', description: 'Line (1-based integer)' },
+        column: { type: 'number', description: 'Column (0-based integer)' },
+        source: { type: 'string', description: 'Current source for definition/completion' },
+      },
+      required: ['action'],
+    },
+  });
+
+  const navigation = tools.find((tool) => tool.name === 'SAPNavigate')!;
+  addLiveRelationsDefinition(navigation, config, options.discoveryMap ?? resolvedFeatures?.discoveryMap);
+
+  const query = createQueryDefinition(config, resolvedFeatures);
+  if (query) tools.push(query);
+
+  tools.push(
+    {
+      name: 'SAPLint',
+      description:
+        'Run local abaplint rules on ABAP/CDS source (auto-selects cloud or on-prem rules by system type). Actions:\n' +
+        '- "lint": check source (errors+warnings) for ABAP (PROG/CLAS/INTF/FUNC) and CDS (DDLS).\n' +
+        '- "lint_and_fix": lint + auto-fix fixable issues (keyword case, obsolete statements); returns fixed source.\n' +
+        '- "list_rules": list rules + current config (no source).\n' +
+        '- "format": pretty-print via SAP\'s ADT formatter (needs source).\n' +
+        '- "get_formatter_settings" / "set_formatter_settings": read/update the system\'s global PrettyPrinter (indentation bool, style keywordUpper|keywordLower|keywordAuto|none; set is blocked read-only).\n' +
+        'lint/lint_and_fix/list_rules run locally; format/*_formatter_settings call SAP. Syntax: SAPRead(type="SYNTAX"); ATC/unit tests: SAPDiagnose.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['lint', 'lint_and_fix', 'list_rules', 'format', 'get_formatter_settings', 'set_formatter_settings'],
+            description: 'Check type',
+          },
+          source: {
+            type: 'string',
+            description: 'ABAP or CDS source code to lint/format (not needed for list_rules/get_formatter_settings)',
+          },
+          name: { type: 'string', description: 'Object name (used for filename detection)' },
+          indentation: {
+            type: 'boolean',
+            description: 'PrettyPrinter: indent source (for set_formatter_settings)',
+          },
+          style: {
+            type: 'string',
+            enum: ['keywordUpper', 'keywordLower', 'keywordAuto', 'none'],
+            description: 'PrettyPrinter: keyword casing (for set_formatter_settings)',
+          },
+          rules: {
+            type: 'object',
+            description:
+              'Rule overrides: { "rule_name": false } to disable, { "rule_name": { "severity": "Warning" } } to configure. Overrides system defaults.',
+          },
+        },
+        required: ['action'],
+      },
+    },
+    {
+      name: 'SAPDiagnose',
+      description:
+        'ABAP diagnostics:\n' +
+        '- "syntax": check objects[] (CLAS/INTF/PROG/DDLS; version active/inactive). Single: prefer SAPRead SYNTAX.\n' +
+        '- "unittest": harmless ABAP Unit for CLAS/PROG/FUGR or DEVC (exact; includeSubpackages recurses).\n' +
+        '- "unittest_ci": harmless package tests with source reconciliation; empty/incomplete runs fail.\n' +
+        (btp ? ATC_CHECK_GUIDANCE : ATC_PROPOSAL_GUIDANCE) +
+        '- "cds_testcases": read suggested CDS Unit tests (name; SAP_BASIS 8.16+).\n' +
+        '- "object_state": active/inactive ETags/hashes/divergence (name+type; CLAS includes). No server-driven types.\n' +
+        '- "quickfix": proposals: name+type+source+line; optional column/sourceUri.\n' +
+        '- "apply_quickfix": text deltas, no save; quickfix inputs + proposalUri/proposalUserContent.\n' +
+        '- "dumps": ST22, newest: user/from/to/maxResults/filters; id=detail.\n' +
+        '- "feed_schema": optional dump filters; action only.\n' +
+        '- "traces": list profiler traces; id+analysis analyzes one.\n' +
+        '- "trace_start": arm NEXT matching execution (write; defaults HTTP, SQL on); reproduce, then read "traces".\n' +
+        '- "trace_requests": list armed traces. "trace_cancel": cancel by id (write).\n' +
+        '- "system_messages": list SM02 messages. "gateway_errors": list /IWFND/ERROR_LOG (on-prem; detailUrl or id+errorType for detail).\n' +
+        '- "odata_perf": read OData timing (url: host-relative; DB/ABAP/framework/auth); needs allowDataPreview.\n' +
+        '- "authorization_trace": read STUSERTRACE/SUAUTHVALTRC (on-prem; needs SAP_ALLOW_DATA_PREVIEW).\n' +
+        '- "cds_sql": read CDS native SQL (name).\n' +
+        '- "sql_trace_state" / "set_sql_trace_state" (sqlOn; needs SAP_ALLOW_WRITES) / "sql_trace_directory": ST05 SQL-trace control.\n' +
+        'Quickfix: syntax/ATC → quickfix → apply_quickfix → SAPWrite.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'syntax',
+              'unittest',
+              'unittest_ci',
+              'atc',
+              ...(btp ? [] : [ATC_PROPOSAL_ACTION]),
+              'atc_ci',
+              'atc_variants',
+              'cds_testcases',
+              'dumps',
+              'feed_schema',
+              'traces',
+              'trace_start',
+              'trace_requests',
+              'trace_cancel',
+              'system_messages',
+              'gateway_errors',
+              'object_state',
+              'quickfix',
+              'apply_quickfix',
+              'odata_perf',
+              'cds_sql',
+              'sql_trace_state',
+              'set_sql_trace_state',
+              'sql_trace_directory',
+              'authorization_trace',
+            ],
+          },
+          ...(btp
+            ? {}
+            : {
+                worklistId: { type: 'string', pattern: ATC_WORKLIST_ID_PATTERN },
+                markerId: { type: 'string', pattern: ATC_MARKER_PATTERN },
+              }),
+          name: {
+            type: 'string',
+            description: 'syntax/unittest/atc/object_state object name; cds_testcases/cds_sql CDS entity or DDLS name.',
+          },
+          url: {
+            type: 'string',
+            description:
+              'odata_perf: host-relative OData path from the app network request (e.g. /sap/opu/odata4/sap/.../Entity?$filter=…). Absolute URLs rejected.',
+          },
+          type: {
+            type: 'string',
+            description: 'Object type; unittest accepts CLAS, PROG, FUGR, or DEVC.',
+          },
+          objects: {
+            type: 'array',
+            minItems: 1,
+            maxItems: ATC_BATCH_MAX_OBJECTS,
+            description:
+              'ATC/syntax list instead of name/type/url. ATC may verify once. Missing reports stay incomplete. No packages.',
+            items: {
+              type: 'object',
+              required: ['type', 'name'],
+              additionalProperties: false,
+              properties: {
+                type: { type: 'string', enum: btp ? ATC_BATCH_TYPES_BTP : [...ATC_BATCH_TYPES] },
+                name: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: ATC_BATCH_NAME_MAX_LENGTH,
+                  pattern: ATC_BATCH_NAME_PATTERN,
+                },
+              },
+            },
+          },
+          source: {
+            type: 'string',
+            description: 'Source required for quickfix/apply_quickfix.',
+          },
+          sourceUri: {
+            type: 'string',
+            description:
+              'quickfix/apply_quickfix source URI; default type/name main source. Set for includes, e.g. /includes/definitions.',
+          },
+          line: {
+            type: 'number',
+            description: 'Required quickfix/apply_quickfix source line.',
+          },
+          column: {
+            type: 'number',
+            description: 'Quickfix source column (default 0).',
+          },
+          version: {
+            type: 'string',
+            enum: ['active', 'inactive'],
+            description: 'syntax source version (default active); inactive checks pending changes.',
+          },
+          proposalUri: {
+            type: 'string',
+            description: 'apply_quickfix: proposal URI from quickfix (required).',
+          },
+          proposalUserContent: {
+            type: 'string',
+            description: 'apply_quickfix: pass quickfix userContent unchanged, including an empty string (required).',
+          },
+          proposalAffectedObjects: {
+            type: 'array',
+            description:
+              'quickfix affectedObjects; provide current content for each source unit when applying multi-object fixes.',
+            items: {
+              type: 'object',
+              required: ['uri'],
+              properties: {
+                uri: { type: 'string', description: 'Affected ADT source URI, optionally with #start/#end range.' },
+                type: { type: 'string', description: 'Optional ADT object type metadata.' },
+                name: { type: 'string', description: 'Optional ADT object name metadata.' },
+                description: { type: 'string', description: 'Optional affected object description.' },
+                content: { type: 'string', description: 'Current source content for this affected unit.' },
+              },
+            },
+          },
+          id: {
+            type: 'string',
+            description: 'dumps/traces: omit to list, supply for detail. trace_cancel: request ID.',
+          },
+          detailUrl: {
+            type: 'string',
+            description: 'Detail path: canonical /sap/bc/adt/gw/errorlog/...; no absolute URLs.',
+          },
+          errorType: {
+            type: 'string',
+            description: 'gateway_errors: required with id instead of detailUrl, e.g. "Frontend Error".',
+          },
+          user: { type: 'string', description: 'SAP-user filter for dumps, feeds, or authorization_trace.' },
+          filters: {
+            ...dumpFiltersJson,
+            description: 'AND ≤8 incl. user: [{attribute:"runtimeError",operator:"equals",values:["MESSAGE_TYPE_X"]}].',
+          },
+          authObject: { type: 'string', description: 'Authorization object filter, e.g. S_TCODE.' },
+          from: {
+            type: 'string',
+            description: 'Inclusive lower time bound for dumps/system_messages/gateway_errors; ISO or YYYYMMDDHHMMSS.',
+          },
+          to: {
+            type: 'string',
+            description: 'Inclusive upper time bound for dumps/system_messages/gateway_errors; ISO or YYYYMMDDHHMMSS.',
+          },
+          maxResults: {
+            type: 'number',
+            description:
+              'Result limit (default 50; authorization_trace and traces hitlist 100). Caps: dumps 500, system_messages/gateway_errors 200, hitlist 5000, authorization_trace 10000.',
+          },
+          sections: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'dumps detail chapter IDs, e.g. ["kap0","kap3","kap8"]; omit for focused defaults.',
+          },
+          includeFullText: {
+            type: 'boolean',
+            description: 'dumps detail: include full formattedText (default false).',
+          },
+          coverage: {
+            type: 'boolean',
+            description:
+              'unittest only: collect statement/branch/procedure coverage and methodsBelowFull. Unavailable measurements do not discard test results. Default false.',
+          },
+          includeSubpackages: { type: 'boolean' },
+          resultFormat: {
+            type: 'string',
+            enum: ['legacy', 'structured', 'junit'],
+            description: 'unittest: legacy|structured|junit; atc: legacy|structured; other actions reject it.',
+          },
+          sqlOn: {
+            type: 'boolean',
+            description: 'set_sql_trace_state: true arms ST05 SQL trace, false disarms; user filters the SAP user.',
+          },
+          onlyFailures: {
+            type: 'boolean',
+            description: 'authorization_trace: only denied checks (RC<>0), like SU53.',
+          },
+          analysis: {
+            type: 'string',
+            enum: ['hitlist', 'statements', 'dbAccesses'],
+            description: 'traces with id: hitlist=hot spots, statements=call tree, dbAccesses=DB access stats.',
+          },
+          traceUser: {
+            type: 'string',
+            description: 'trace_start/trace_requests SAP user (default connected user).',
+          },
+          processType: {
+            type: 'string',
+            enum: ['any', 'http', 'dialog', 'batch', 'rfc'],
+            description:
+              'trace_start work process (default http/OData): dialog=SAP GUI, batch=background job, rfc=RFC.',
+          },
+          objectType: {
+            type: 'string',
+            enum: ['any', 'url', 'transaction', 'report', 'functionModule'],
+            description:
+              'trace_start match type; defaults: http→url, dialog→transaction, batch→report, rfc→functionModule.',
+          },
+          maxExecutions: {
+            type: 'number',
+            description: 'trace_start executions to capture (default 1).',
+          },
+          expiresHours: {
+            type: 'number',
+            description: 'trace_start expiry in hours (default 24).',
+          },
+          sqlTrace: {
+            type: 'boolean',
+            description: 'trace_start SQL capture (default true; required for analysis="dbAccesses").',
+          },
+          aggregate: {
+            type: 'boolean',
+            description: 'trace_start aggregation (default true).',
+          },
+          description: {
+            type: 'string',
+            description: 'trace_start label.',
+          },
+          ...SAPDIAGNOSE_ADDITIONAL_INPUTS,
+        },
+        required: ['action'],
+      },
+    },
+  );
+
+  // SAPContext — always available (read-only tool)
+  tools.push({
+    name: 'SAPContext',
+    description: btp ? SAPCONTEXT_DESC_BTP : SAPCONTEXT_DESC_ONPREM,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['impact', 'deps', 'usages', 'structure'],
+          description:
+            'Action:\n' +
+            '"impact" = CDS blast-radius analysis (DDLS only). USE THIS for any question like "what breaks if I change <view>", "who consumes <I_*>", "impact analysis on <CDS>", "downstream of <view>". Returns upstream AST dependencies + downstream where-used classified into RAP buckets (projectionViews, bdefs, serviceDefinitions, serviceBindings, accessControls, metadataExtensions, abapConsumers, documentation, tables, other), plus additive sibling-consistency diagnostics (consistencyHints + siblingExtensionAnalysis) when related DDLS siblings show asymmetric DDLX coverage. ALWAYS prefer over SAPQuery against DDDDLSRC/ACMDCLSRC/DDLXSRC_SRC/SRVDSRC_SRC (those text-scans produce noise this classifier filters out). Non-DDLS input returns a guardrail error.\n' +
+            '"deps" (default) = source-derived dependency contracts plus KTD when available. Requires type+name, even with source. Not a complete inventory; read source for behavior.\n' +
+            '"usages" = live SAP where-used lookup. Provide "type" when known; without it, the name must resolve uniquely. Prefer "impact" for CDS.\n' +
+            '"structure" = TABL includes/appends.',
+        },
+        type: {
+          type: 'string',
+          enum: btp ? SAPCONTEXT_TYPES_BTP : SAPCONTEXT_TYPES_ONPREM,
+          description:
+            'Root type. deps requires type+name, even with source. Optional for action="impact" (defaults to DDLS) or usages (unique name lookup); structure requires TABL.',
+        },
+        name: {
+          type: 'string',
+          description: 'Object name (e.g., ZCL_ORDER)',
+        },
+        source: {
+          type: 'string',
+          description:
+            'Optional: provide source directly instead of fetching from SAP. ' +
+            'Saves one round-trip if you already have the source from SAPRead.',
+        },
+        ...(btp
+          ? {}
+          : {
+              group: {
+                type: 'string',
+                description: 'Required for FUNC type. The function group containing the function module.',
+              },
+            }),
+        maxResults: {
+          type: 'number',
+          description:
+            'usages: max entries (default 100); impact: max per downstream bucket (default 50). Max 1000. "usageCount"/"summary" stay true totals, not page sizes.',
+        },
+        maxDeps: {
+          type: 'number',
+          description: 'Max dependencies to resolve (default 20). Lower = faster + fewer tokens.',
+        },
+        depth: {
+          type: 'number',
+          description:
+            'Dependency depth: 1 = direct deps only (default), 2 = deps of deps, 3 = maximum. ' +
+            'Higher depth = more context but more SAP calls.',
+        },
+        includeIndirect: {
+          type: 'boolean',
+          description: 'impact: Include indirect (transitive) downstream where-used entries. Default false.',
+        },
+        siblingCheck: {
+          type: 'boolean',
+          description: 'impact: Enable sibling metadata-extension consistency analysis. Default true.',
+        },
+        siblingMaxCandidates: {
+          type: 'number',
+          description: 'impact: Maximum sibling DDLS candidates to compare. Default 4; hard cap 10.',
+        },
+        includeKtd: {
+          type: 'boolean',
+          description:
+            'deps: When true/default, prepend the object Knowledge Transfer Document (KTD/SKTD) when one exists. Set false to skip the KTD lookup.',
+        },
+      },
+      required: ['name'],
+    },
+  });
+
+  // SAPManage — always registered; mutating actions remain safety/scope-protected.
+  const sapManageActions = config.allowWrites
+    ? [...SAPMANAGE_ACTIONS_READ, ...SAPMANAGE_ACTIONS_WRITE]
+    : SAPMANAGE_ACTIONS_READ;
+  tools.push({
+    name: 'SAPManage',
+    description: btp ? SAPMANAGE_DESC_BTP : SAPMANAGE_DESC_ONPREM,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: sapManageActions,
+          description:
+            'Action to execute. Read actions: features, probe, cache_stats, flp_list_catalogs, flp_list_groups, flp_list_tiles. ' +
+            'Mutating package/FLP actions require writable safety config and write scope in authenticated mode.',
+        },
+        name: {
+          type: 'string',
+          description: 'Package name (required for create_package and delete_package).',
+        },
+        description: {
+          type: 'string',
+          description: 'Package description (required for create_package).',
+        },
+        superPackage: {
+          type: 'string',
+          description: 'Parent package for create_package (defaults to empty root package).',
+        },
+        softwareComponent: {
+          type: 'string',
+          description: 'Software component for create_package (default: LOCAL on-prem, ZLOCAL on BTP).',
+        },
+        responsible: {
+          type: 'string',
+          description:
+            'Person-responsible: an existing ABAP user (XUBNAME, max 12 chars). BTP defaults to the current ADT user; on-prem defaults to the connection user. Pass an ABAP user if it cannot be resolved.',
+        },
+        transportLayer: {
+          type: 'string',
+          description: 'Transport layer for create_package (optional; required by some transportable landscapes).',
+        },
+        recordChanges: {
+          type: 'boolean',
+          description:
+            'Whether the created package records object changes in transport requests. Defaults to true for non-LOCAL software components or when a transport layer is set; false for literal LOCAL packages.',
+        },
+        packageType: {
+          type: 'string',
+          enum: ['development', 'structure', 'main'],
+          description: 'Package type for create_package (default: development).',
+        },
+        transport: {
+          type: 'string',
+          description: 'Optional transport request (corrNr) for create_package, delete_package, or change_package.',
+        },
+        objectUri: {
+          type: 'string',
+          description:
+            'ADT URI of the object to move (e.g., /sap/bc/adt/oo/classes/zcl_my_class). If not provided, resolved automatically from objectName + objectType via search. For set_api_state: the object whose API release contract to set (or pass name + objectType instead).',
+        },
+        objectType: {
+          type: 'string',
+          description:
+            'ADT object type (e.g., CLAS/OC, DDLS/DF, PROG/P). Required for change_package. For set_api_state: object type of "name" when objectUri is omitted (e.g. CLAS, INTF, DDLS, TABL).',
+        },
+        ...API_RELEASE_FIELDS,
+        objectName: {
+          type: 'string',
+          description: 'Object name to move (e.g., ZCL_MY_CLASS). Required for change_package.',
+        },
+        oldPackage: {
+          type: 'string',
+          description: 'Current package of the object. Required for change_package.',
+        },
+        newPackage: {
+          type: 'string',
+          description: 'Target package to move the object to. Required for change_package.',
+        },
+        catalogId: {
+          type: 'string',
+          description:
+            'FLP catalog identifier — accepts either full ID (X-SAP-UI2-CATALOGPAGE:MY_CAT) or domain ID (MY_CAT). Required for flp_list_tiles, flp_create_tile, flp_add_tile_to_group, flp_delete_catalog.',
+        },
+        groupId: {
+          type: 'string',
+          description: 'FLP group/page identifier (required for flp_create_group, flp_add_tile_to_group).',
+        },
+        title: {
+          type: 'string',
+          description: 'Title — required for flp_create_catalog and flp_create_group.',
+        },
+        domainId: {
+          type: 'string',
+          description: 'Domain ID — required for flp_create_catalog (e.g., ZARC1_SALES).',
+        },
+        tileInstanceId: {
+          type: 'string',
+          description: 'Tile instance ID in the source catalog (required for flp_add_tile_to_group).',
+        },
+        tile: {
+          type: 'object',
+          description: 'Tile definition for flp_create_tile.',
+          properties: {
+            id: { type: 'string', description: 'Tile ID (client-side logical id).' },
+            title: { type: 'string', description: 'Display title.' },
+            icon: { type: 'string', description: 'Optional icon URI.' },
+            semanticObject: { type: 'string', description: 'Semantic object for intent navigation.' },
+            semanticAction: { type: 'string', description: 'Semantic action for intent navigation.' },
+            url: { type: 'string', description: 'Optional target URL.' },
+            subtitle: { type: 'string', description: 'Optional subtitle text.' },
+            info: { type: 'string', description: 'Optional info text.' },
+          },
+          required: ['id', 'title', 'semanticObject', 'semanticAction'],
+        },
+      },
+      required: ['action'],
+    },
+  });
+
+  // Transport reads stay available; writes also require transports scope + allowTransportWrites.
+  if (config.featureTransport !== 'off') {
+    const sapTransportActions =
+      config.allowWrites && config.allowTransportWrites
+        ? [...SAPTRANSPORT_ACTIONS_READ, ...SAPTRANSPORT_ACTIONS_WRITE]
+        : SAPTRANSPORT_ACTIONS_READ;
+    tools.push({
+      name: 'SAPTransport',
+      description: btp ? SAPTRANSPORT_DESC_BTP : SAPTRANSPORT_DESC_ONPREM,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: sapTransportActions,
+            description:
+              "list: show transports (defaults to current user, modifiable only). Pass summary=true for a headers-only overview that omits each transport's object lists (keeps an objectCount) — far cheaper when many transports are open. " +
+              'get: fetch transport details including tasks and objects. ' +
+              'diff: source review. Released requests need attributed snapshots; open requests use active source, never drafts. baselineStatus: prior-revision=attributed pair; prior-revision-unverified=unattributed candidate; no-prior-snapshot=missing history, NOT creation; baseline-ambiguous=uncertain predecessor; baseline-unavailable=no comparison, NOT unchanged. Non-source gaps are explicit. Follow nextOffset; pages are not snapshots. ' +
+              'create: create a new transport request (description required). To target another system, pass target=<system | system.client | /group/> (the Transportziel / TR_TARGET, e.g. "/TRG/" or "C11"; the group and system.client forms require extended transport control to be active). For Workbench requests SAP can infer the route from the package (default $TMP). The response reports the resolved transport target; an empty target means a LOCAL request (cannot be transported onward). ' +
+              'release: release a single transport or task. ' +
+              'delete: delete a transport (use recursive=true to delete tasks first; removeLockedObjects=true to strip locked objects that otherwise block deletion with "...contains locked objects"). ' +
+              'remove_object: remove one object from a request, keeping the request — needs the full key pgmid+type+name. ' +
+              'reassign: change transport owner (use recursive=true for tasks too). ' +
+              'release_recursive: release all unreleased tasks first, then the transport itself. ' +
+              'check: check create/modify transport needs for a package/object (requires type, name, package; operation defaults to create). ' +
+              'history: inspect the current object lock and assignment candidates (legacy action name; not complete transport history; requires type, name; works without SAP_ALLOW_TRANSPORT_WRITES). ' +
+              "layers: list the transport layers this system offers (name + description + resolved target where any) — the valid values for create's transportLayer. Use this to discover a real value instead of guessing; works without SAP_ALLOW_TRANSPORT_WRITES. " +
+              "targets: list the valid transport targets (Transportziel / TR_TARGET) this system offers — the valid values for create's target. Use this to discover a real target (e.g. before create with target=). Read-only. Both report unavailability at runtime on releases that lack the value-help endpoint.",
+          },
+          id: {
+            type: 'string',
+            description:
+              'Transport request ID, e.g. A4HK900123 (required for get/diff/release/delete/reassign/release_recursive/remove_object)',
+          },
+          offset: { type: 'number', description: 'diff: first object to diff (default 0).' },
+          limit: { type: 'number', description: 'diff: objects per call (default 20, max 40); page with offset.' },
+          description: { type: 'string' },
+          requestType: {
+            type: 'string',
+            enum: ['K', 'W'],
+            description: 'Create: K Workbench (default), W Customizing.',
+          },
+          name: { type: 'string', description: 'Object name (for check, history, or remove_object actions)' },
+          package: {
+            type: 'string',
+            description: 'Required for check. Workbench create: route package (default $TMP).',
+          },
+          target: {
+            type: 'string',
+            description:
+              'Explicit transport target (Transportziel / TR_TARGET) for create — what the user means by "create a transport with target X". Forms: a system ("C11"), system.client ("C11.021"), or target group ("/TRG/"). The group and system.client forms require extended transport control (CTC) to be active. Created via the tm:root/newrequest endpoint (the only ADT path that sets the target directly) — this needs a newer ABAP Platform / S/4HANA; SAP_BASIS 7.50 rejects it with "user action is not supported" (an ADT-stack limitation, so set the target in SE09/SE10 there instead). SAP validates the target — an unknown target is rejected. Pass the exact value the user gives; do not invent one.',
+          },
+          transportLayer: {
+            type: 'string',
+            description:
+              'Optional Workbench transport layer. Sent as the ?transportLayer= query param to override which consolidation route — and therefore which target — SAP resolves. OMIT IT by default: SAP resolves the target from the package automatically, which is correct for almost all cases. Never invent a value — if you need a specific layer, obtain it from action="layers" or from the user. Only effective when that layer has a classic STMS consolidation route; otherwise the request is local regardless.',
+          },
+          user: { type: 'string', description: 'List user (default: current SAP user; "*" means all visible owners).' },
+          status: {
+            type: 'string',
+            description: 'Transport status filter (for list). D=modifiable (default), R=released, "*"=all statuses.',
+          },
+          type: {
+            type: 'string',
+            description:
+              'Object type for check/history/remove_object actions (PROG, CLAS, DDLS, etc.). Not the request category: use requestType.',
+          },
+          operation: {
+            type: 'string',
+            enum: ['create', 'modify'],
+            description: 'Check mode: create (default) or modify.',
+          },
+          group: {
+            type: 'string',
+            description: 'check/history: parent group for INCL L<group>… or a new FUNC; existing FUNC auto-resolves.',
+          },
+          pgmid: {
+            type: 'string',
+            description:
+              'Program ID for remove_object: "R3TR" (whole object) or "LIMU" (sub-object). Required — object type alone does not determine pgmid.',
+          },
+          owner: { type: 'string', description: 'New owner SAP username (required for reassign)' },
+          recursive: {
+            type: 'boolean',
+            description: 'Apply recursively to child tasks (for delete/reassign). release_recursive always recurses.',
+          },
+          removeLockedObjects: {
+            type: 'boolean',
+            description:
+              'For delete only. Strip locked objects from each task before deleting, so a request that still holds a locked object (e.g. a deleted object\'s lingering record → HTTP 400 "...contains locked objects") can be removed.',
+          },
+          summary: {
+            type: 'boolean',
+            description:
+              'diff: true omits hunks, retaining counts and evidence (same SAP reads). For list, DEFAULT true: headers-only — drops each transport\'s (and task\'s) object lists, keeping id/description/owner/status/target + objectCount; use action="get" for one in full. Pass false for full object lists (~5x larger).',
+          },
+          maxResults: {
+            type: 'number',
+            description:
+              'Maximum list rows or check/history assignment candidates (defaults: list/history 50, check 10; max 1000).',
+          },
+          resultFormat: {
+            type: 'string',
+            enum: ['legacy', 'structured'],
+            description: 'release actions: legacy (default) or structured JSON.',
+          },
+          timeoutSeconds: {
+            type: 'number',
+            description: 'release timeout seconds: 1-1800; default 300.',
+          },
+        },
+        required: ['action'],
+      },
+    });
+  }
+
+  // SAPGit — registered when a gCTS/abapGit backend is available, or not yet probed (see
+  // isGitToolVisible: unknown must stay visible or the tool is lost for the whole session).
+  if (isGitToolVisible(config, resolvedFeatures)) {
+    const sapGitActions =
+      config.allowWrites && config.allowGitWrites
+        ? [...SAPGIT_ACTIONS_READ, ...SAPGIT_ACTIONS_WRITE]
+        : SAPGIT_ACTIONS_READ;
+    tools.push({
+      name: 'SAPGit',
+      description: SAPGIT_DESC,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: sapGitActions,
+          },
+          backend: {
+            type: 'string',
+            enum: ['gcts', 'abapgit'],
+            description: 'Backend override; omit to auto-select (gCTS preferred).',
+          },
+          repoId: {
+            type: 'string',
+          },
+          url: {
+            type: 'string',
+            description: 'HTTPS remote for clone/external_info; embedded credentials are rejected.',
+          },
+          branch: {
+            type: 'string',
+            description: 'Branch name for switch_branch/create_branch.',
+          },
+          package: {
+            type: 'string',
+            description:
+              'abapGit clone package. Mutations require an allowedPackages ROOT/** or * grant; not gCTS evidence.',
+          },
+          transport: {
+            type: 'string',
+            description: 'Optional transport request where supported by the backend.',
+          },
+          commit: {
+            type: 'string',
+            description: 'Commit SHA for history/pull-by-commit actions.',
+          },
+          message: {
+            type: 'string',
+            description: 'Commit message required for abapGit push.',
+          },
+          objects: {
+            type: 'array',
+            description: 'For abapGit push, the changed objects to commit; omit to select every local change.',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string' },
+                name: { type: 'string' },
+                package: { type: 'string' },
+                path: { type: 'string' },
+                state: { type: 'string' },
+                operation: { type: 'string' },
+              },
+              required: ['type', 'name'],
+            },
+          },
+          user: {
+            type: 'string',
+            description: 'Remote repository username.',
+          },
+          password: {
+            type: 'string',
+            description: 'Remote repository password/token secret.',
+          },
+          token: {
+            type: 'string',
+            description: 'Remote repository access token. abapGit sends it as basic auth user "x-access-token".',
+          },
+          limit: {
+            type: 'number',
+            description: 'Optional limit for history queries.',
+          },
+        },
+        required: ['action'],
+      },
+    });
+  }
+
+  // Attach read-only / destructive annotations (single source of truth: TOOL_ANNOTATIONS).
+  for (const tool of tools) {
+    const annotations = TOOL_ANNOTATIONS[tool.name];
+    if (annotations) tool.annotations = { ...annotations };
+  }
+
+  return withStrictSchemas(tools);
+}

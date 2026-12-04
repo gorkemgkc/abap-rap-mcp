@@ -1,0 +1,119 @@
+{
+  "name": "abap-rap-mcp",
+  "version": "1.11.0",
+  "mcpName": "io.github.gorkemgkc/abap-rap-mcp",
+  "description": "abap-rap-mcp — End-to-End SAP S/4HANA Cloud & RAP MCP Server for ABAP Development Tools (ADT)",
+  "author": "Görkem Gökçe",
+  "contributors": [
+    "Marian Zeis (arc-1)",
+    "Alice Vinogradova and contributors"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gorkemgkc/abap-rap-mcp"
+  },
+  "homepage": "https://github.com/gorkemgkc/abap-rap-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/gorkemgkc/abap-rap-mcp/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "bin": {
+    "abap-rap-mcp": "./bin/arc1.js",
+    "arc-1": "./bin/arc1.js",
+    "arc1": "./bin/arc1.js",
+    "arc1-cli": "./bin/arc1-cli.js",
+    "arc1-source": "./bin/arc1-source.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./public": {
+      "types": "./dist/public/index.d.ts",
+      "default": "./dist/public/index.js"
+    },
+    "./public/testing": {
+      "types": "./dist/public/testing.d.ts",
+      "default": "./dist/public/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"const fs=require('fs');fs.cpSync('src/aff/schemas','dist/aff/schemas',{recursive:true});if(fs.existsSync('public/ui'))fs.cpSync('public/ui','dist/public/ui',{recursive:true})\"",
+    "dev": "tsx src/index.ts",
+    "dev:http": "npm run build && tsx src/index.ts --transport http-streamable",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",
+    "cli": "tsx src/cli.ts",
+    "extract-sap-cookies": "tsx src/extract-sap-cookies.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@abaplint/core": "^2.120.121",
+    "@arc-mcp/xsuaa-auth": "^1.2.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@sap-cloud-sdk/connectivity": "^4.10.0",
+    "@sap/xsenv": "^6.2.2",
+    "@sap/xssec": "^4.16.0",
+    "ajv": "^8.18.0",
+    "better-sqlite3": "^13.2.0",
+    "commander": "^15.1.0",
+    "cors": "2.8.6",
+    "diff": "^9.0.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "fast-xml-parser": "^5.12.1",
+    "helmet": "^8.3.0",
+    "jose": "^6.2.18",
+    "on-headers": "^1.1.0",
+    "rate-limiter-flexible": "^11.6.1",
+    "undici": "^8.13.1",
+    "xml-crypto": "^6.4.0",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.8",
+    "esbuild": "^0.28.1",
+    "form-data": "^4.0.6",
+    "vite": "^8.0.16"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "@types/on-headers": "^1.0.4",
+    "@types/supertest": "^7.2.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@xmldom/xmldom": "^0.9.12",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "~7.0.2",
+    "vitest": "^5.0.0",
+    "yaml": "^2.9.1"
+  }
+}
