@@ -84,6 +84,7 @@ import { createCachingLayer } from './server-cache.js';
 import { buildServerInstructions } from './server-instructions.js';
 import { closeHttpServer, registerShutdownHandlers } from './shutdown.js';
 import { FileSink } from './sinks/file.js';
+import { SystemsRegistry } from './systems-registry.js';
 import { filterToolsByAuthScope } from './tool-auth.js';
 import type { ServerConfig } from './types.js';
 import { startLocalUiServer, type UiServerDeps } from './ui.js';
@@ -679,6 +680,8 @@ export interface CreateServerOptions {
   /** Single-target PP transports keyed by per-user credential; never consulted for multi-target clients. */
   perUserTransports?: PerUserTransportPool;
   samlBearerIdp?: SamlBearerIdp;
+  /** Optional local hot-reloaded multi-system registry (SAP_SYSTEMS_FILE / --systems-file). */
+  systemsRegistry?: SystemsRegistry;
 }
 
 // Mark startup-401 cookies stale once per transport, preserving cookies refreshed by earlier HTTP calls.
@@ -699,6 +702,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
     dataResultSemaphore,
     mcpRateLimiter,
     multiTarget,
+    systemsRegistry,
   } = options;
   const enforced = multiTarget?.instanceConfig.multiTargetAuthorization === 'xsuaa-attribute';
   const projection = enforced ? multiTarget.authorization : undefined;
@@ -714,18 +718,21 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
       capabilities: { tools: { listChanged: true } },
       instructions: multiTarget
         ? buildMultiTargetServerInstructions(multiTarget)
-        : buildServerInstructions(config.systemLabel),
+        : systemsRegistry
+          ? systemsRegistry.buildServerInstructions()
+          : buildServerInstructions(config.systemLabel),
     },
   );
   const apiKeyProvenanceVerifier = createConfiguredApiKeyVerifier(config);
 
   // Default ADT client (startup-time credentials or OAuth bearer); per-user PP clients share its semaphore.
-  const defaultClient = multiTarget
-    ? undefined
-    : new AdtClient({
-        ...buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore, dataResultSemaphore),
-        http: options.defaultHttp,
-      });
+  const defaultClient =
+    multiTarget || systemsRegistry
+      ? undefined
+      : new AdtClient({
+          ...buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore, dataResultSemaphore),
+          http: options.defaultHttp,
+        });
 
   let schemaNullableAutoClientInfoLogged = false;
 
@@ -739,7 +746,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
     const featureKey = config.targetId ?? config.destinationName;
     // Multi-target schemas are immutable process contracts. User-backed feature probes may
     // improve runtime errors, but must never rewrite another user's tools/list response.
-    const features = multiTarget ? undefined : getCachedFeatures(featureKey);
+    const features = multiTarget || systemsRegistry ? undefined : getCachedFeatures(featureKey);
     const clientVersion = server.getClientVersion();
     if (config.schemaNullableOptionals === 'auto' && !schemaNullableAutoClientInfoLogged) {
       schemaNullableAutoClientInfoLogged = true;
@@ -748,7 +755,8 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
         resolvedNullableOptionals: false,
       });
     }
-    let tools = getConfiguredToolDefinitions(config, features?.textSearch?.available, features, clientVersion);
+    const surfaceConfig = systemsRegistry ? systemsRegistry.buildToolSurfaceConfig() : config;
+    let tools = getConfiguredToolDefinitions(surfaceConfig, features?.textSearch?.available, features, clientVersion);
 
     if (multiTarget) {
       tools =
@@ -806,6 +814,10 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
       }
     }
 
+    if (systemsRegistry) {
+      tools = tools.map((tool) => systemsRegistry.injectSystemSchema(tool));
+    }
+
     warnIfToolsListTooLarge(tools);
     return { tools };
   });
@@ -817,6 +829,8 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
     const rawArgs = (request.params.arguments ?? {}) as Record<string, unknown>;
     let args = rawArgs;
     let activeConfig = config;
+    let activeCachingLayer = multiTarget ? undefined : cachingLayer;
+    let selectedSystemClient: AdtClient | undefined;
     let selectedTarget: TargetDescriptor | undefined;
     let multiTargetMcpRateLimitConsumed = false;
     let multiError: MultiTargetErrorBuilder = (code, message, details = {}) =>
@@ -837,9 +851,16 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
       selectedTarget = prepared.selectedTarget;
       multiError = prepared.error;
       multiTargetMcpRateLimitConsumed = prepared.mcpRateLimitConsumed;
+    } else if (systemsRegistry) {
+      const prepared = await systemsRegistry.prepareToolCall(toolName, rawArgs);
+      if (prepared.handled) return prepared.result;
+      args = prepared.args;
+      activeConfig = prepared.entry.config;
+      activeCachingLayer = prepared.entry.cachingLayer;
+      selectedSystemClient = prepared.entry.client;
     }
 
-    if (startupAuthPreflightPromise && !multiTarget) {
+    if (startupAuthPreflightPromise && !multiTarget && !systemsRegistry) {
       const startupAuth = await startupAuthPreflightPromise;
       if (startupAuth.blocking) {
         return {
@@ -862,7 +883,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
     // Principal propagation: create per-user ADT client if enabled and user JWT available.
     // Resolve API-key provenance from the configured secret before checking JWT shape,
     // so dotted API keys remain supported without trusting the cross-verifier clientId field.
-    let client = defaultClient;
+    let client = selectedSystemClient ?? defaultClient;
     let isPerUserClient = false;
     const token = extra.authInfo?.token;
     const apiKeyProfile = await configuredApiKeyProfile(apiKeyProvenanceVerifier, token);
@@ -911,7 +932,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
         args,
         extra.authInfo,
         server,
-        multiTarget ? undefined : cachingLayer,
+        activeCachingLayer,
         perUserClient,
         multiTargetMcpRateLimitConsumed ? undefined : mcpRateLimiter,
         requestId,
@@ -1061,7 +1082,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
   // HTTP transport builds a fresh Server per request (see serveMcpRequest), so no instance outlives
   // a request to deliver this, and none needs to — by then the probe is cached and the first
   // tools/list of every request is already the narrowed list.
-  if (startupProbePromise && !multiTarget && config.transport === 'stdio') {
+  if (startupProbePromise && !multiTarget && !systemsRegistry && config.transport === 'stdio') {
     startupProbePromise
       .then(() => server.sendToolListChanged())
       .catch((err) => {
@@ -1176,7 +1197,8 @@ export async function createAndStartServer(
     config.btpServiceKey ||
     config.btpServiceKeyFile ||
     process.env.SAP_BTP_DESTINATION ||
-    config.multiTargetEndpoints
+    config.multiTargetEndpoints ||
+    config.systemsFile
   );
   if (!config.url && !hasBtpConnection) {
     logger.warn(
@@ -1335,8 +1357,18 @@ export async function createAndStartServer(
     disabled: config.rateLimit === 0,
   });
 
+  const systemsRegistry = config.systemsFile
+    ? new SystemsRegistry(config.systemsFile, config, {
+        buildAdtConfig: (cfg, _p, _b, _o, adtSem, dataSem) =>
+          buildAdtConfig(cfg, undefined, undefined, undefined, adtSem, dataSem),
+        probeClientFeatures: (cfg, cl) => probeClientFeatures(cfg, cl),
+        adtSemaphore,
+        dataResultSemaphore,
+      })
+    : undefined;
+
   // ─── Cache Setup ───────────────────────────────────────────────────
-  const cachingLayer = await createCachingLayer(config);
+  const cachingLayer = systemsRegistry ? undefined : await createCachingLayer(config);
   if (cachingLayer) {
     const stats = cachingLayer.stats();
     logger.info('Object cache enabled', {
@@ -1349,8 +1381,8 @@ export async function createAndStartServer(
   // Run feature probe once at startup — shared across all requests (stdio and HTTP).
   // First run startup auth preflight in shared mode. If it blocks (401/403), skip feature probe
   // to avoid firing many failing requests with invalid technical credentials.
-  const hasSingleTarget = !!(config.url || btpDestination || bearerTokenProvider);
-  const shouldStartSingleTarget = !config.multiTargetEndpoints || hasSingleTarget;
+  const hasSingleTarget = !systemsRegistry && !!(config.url || btpDestination || bearerTokenProvider);
+  const shouldStartSingleTarget = !systemsRegistry && (!config.multiTargetEndpoints || hasSingleTarget);
   const startupAuthPreflightPromise = shouldStartSingleTarget
     ? runStartupAuthPreflight(config, btpProxy, bearerTokenProvider, adtSemaphore)
     : Promise.resolve<StartupAuthPreflightResult>({
@@ -1397,9 +1429,10 @@ export async function createAndStartServer(
       adtSemaphore,
       dataResultSemaphore,
       mcpRateLimiter,
-      defaultHttp: defaultHttp(),
+      defaultHttp: systemsRegistry ? undefined : defaultHttp(),
       perUserTransports,
       samlBearerIdp,
+      systemsRegistry,
     });
   const aggregateConfig = registry
     ? buildAggregateToolSurfaceConfig(
@@ -1418,7 +1451,7 @@ export async function createAndStartServer(
             multiTarget: { mode: 'aggregate', registry, instanceConfig: config, sharedAuthState, authorization },
           })
       : undefined;
-  const serveSingleTargetEndpoint = shouldStartSingleTarget;
+  const serveSingleTargetEndpoint = shouldStartSingleTarget || !!systemsRegistry;
   const server = serveSingleTargetEndpoint ? buildDefaultServer() : (buildAggregateServer?.() ?? buildDefaultServer());
 
   const uiDeps: UiServerDeps | undefined =
@@ -1491,7 +1524,10 @@ export async function createAndStartServer(
       await Promise.all(httpServers.map(closeHttpServer));
       await server.close();
     },
-    () => cachingLayer?.cache.close(),
+    () => {
+      cachingLayer?.cache.close();
+      systemsRegistry?.close();
+    },
   );
   return server;
 }

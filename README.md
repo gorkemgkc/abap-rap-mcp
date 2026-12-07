@@ -15,6 +15,7 @@ Built upon the enterprise-grade foundation of [arc-mcp/arc-1](https://github.com
 - **ABAP Cloud Form Objects (`SFPF` / `SFPF/5F`)** — Create and update cloud Adobe Form Objects, bind RAP Service Definitions (`SRVD`) via `generalInformation.dataprovider`, upload/download `.xdp` layouts, and download `.xsd` data schemas for Adobe LiveCycle Designer.
 - **Number Ranges (`NROB`) & Table Maintenance Generator (`smbc`)** — Read/write AFF Number Range Objects (`NROB/NRO`) and generate Custom Business Configuration (`SMBC`) stacks alongside `ui-service` and `webapi-service` RAP generators.
 - **Automatic Foreground Browser SSO (`SAP_AUTO_SSO=true`)** — Automatically opens a foreground Chrome/Edge SSO window when cookies expire (`401` or SAML HTML challenge), captures fresh `MYSAPSSO2` / `SAP_SESSIONID*` cookies via CDP into a persistent per-host profile, closes the window, and transparently retries the in-flight ADT request.
+- **Single-MCP Multi-System Routing & Hot-Reload (`SAP_SYSTEMS_FILE`)** — Manage multiple SAP DEV/TST/customer tenants through a single MCP server process using a `system` parameter and one `~/.arc-1/systems.json` file. Package allowlists (`allowedPackages`) and newly added systems hot-reload automatically on the next tool call without restarting your IDE or dropping active SAP sessions.
 
 ---
 
@@ -38,7 +39,57 @@ npm run build
 
 ### 2. Configure Your MCP Client (`mcp_config.json`)
 
-Example local configuration for an SAP S/4HANA Cloud Public Edition system with automatic Browser SSO:
+#### Option A: Multi-System + Hot-Reload (`SAP_SYSTEMS_FILE` — Recommended)
+
+Connect multiple SAP systems through a single MCP server instance (`~/.arc-1/systems.json` hot-reloads changes to `allowedPackages` and systems without restarting the MCP client):
+
+```json
+{
+  "mcpServers": {
+    "abap-rap-mcp": {
+      "command": "node",
+      "args": ["/absolute/path/to/abap-rap-mcp/dist/index.js"],
+      "env": {
+        "ARC1_SERVER_NAME": "abap-rap-mcp",
+        "SAP_SYSTEMS_FILE": "/path/to/.arc-1/systems.json",
+        "SAP_AUTO_SSO": "true"
+      }
+    }
+  }
+}
+```
+
+Example `~/.arc-1/systems.json`:
+```json
+{
+  "defaults": {
+    "allowWrites": true,
+    "allowTransportWrites": true,
+    "allowDataPreview": true,
+    "allowFreeSQL": true
+  },
+  "systems": {
+    "dev": {
+      "label": "S/4HANA Cloud DEV",
+      "url": "https://my123456.s4hana.cloud.sap",
+      "client": "080",
+      "cookieFile": "/path/to/.arc-1/cookies-dev.txt",
+      "allowedPackages": ["ZMY_PKG", "ZAPP_*"]
+    },
+    "tst": {
+      "label": "S/4HANA Cloud TST",
+      "url": "https://my654321.s4hana.cloud.sap",
+      "client": "100",
+      "cookieFile": "/path/to/.arc-1/cookies-tst.txt",
+      "allowedPackages": ["ZMY_PKG"]
+    }
+  }
+}
+```
+
+#### Option B: Single-System Configuration
+
+Example local configuration for a single SAP S/4HANA Cloud Public Edition system:
 
 ```json
 {

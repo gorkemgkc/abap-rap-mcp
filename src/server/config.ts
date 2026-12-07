@@ -78,6 +78,7 @@ export const CLI_CONFIG_OPTION_SPECS: readonly CliConfigOptionSpec[] = [
   },
   { name: 'cookie-file', valueName: 'path', description: 'Netscape-format SAP cookie file' },
   { name: 'cookie-string', valueName: 'cookies', description: 'SAP Cookie header value' },
+  { name: 'systems-file', valueName: 'path', description: 'Hot-reloaded multi-system JSON configuration file' },
   { name: 'transport', valueName: 'transport', description: 'MCP transport: stdio or http-streamable' },
   { name: 'http-addr', valueName: 'host:port', description: 'HTTP transport bind address' },
   { name: 'max-http-request-bytes', valueName: 'bytes', description: 'MCP HTTP JSON body limit (1–16777216 bytes)' },
@@ -633,6 +634,7 @@ export function resolveConfig(args: string[]): { config: ServerConfig; sources: 
   // ── Cookie Auth ────────────────────────────────────────────────────
   config.cookieFile = resolveOptionalStr('cookie-file', 'SAP_COOKIE_FILE', 'cookieFile');
   config.cookieString = resolveOptionalStr('cookie-string', 'SAP_COOKIE_STRING', 'cookieString');
+  config.systemsFile = resolveOptionalStr('systems-file', 'SAP_SYSTEMS_FILE', 'systemsFile');
 
   // ── Transport ──────────────────────────────────────────────────────
   const transport = resolveStr('transport', 'SAP_TRANSPORT', 'stdio', 'transport');

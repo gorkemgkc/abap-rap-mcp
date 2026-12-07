@@ -40,9 +40,11 @@ export interface ServerConfig {
   /** Gzip non-empty ADT data-preview POST bodies for approved WAF compatibility. */
   gzipDataPreviewBody: boolean;
 
-  // --- Cookie Authentication ---
+  // --- Cookie Authentication & Local Multi-System Registry ---
   cookieFile?: string;
   cookieString?: string;
+  /** Optional path to a hot-reloaded multi-system JSON file (SAP_SYSTEMS_FILE / --systems-file). */
+  systemsFile?: string;
 
   // --- MCP Transport ---
   transport: TransportType;
