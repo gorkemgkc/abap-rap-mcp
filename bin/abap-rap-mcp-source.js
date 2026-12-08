@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Local source transfer helper. No SAP connection or ARC-1 configuration is loaded. */
+/** Local source transfer helper. No SAP connection or server configuration is loaded. */
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
@@ -72,12 +72,12 @@ try {
   let result;
   if (command === 'read' && path && extra.length === 0) result = readFile(path);
   else if (command === 'verify' && path === undefined) result = verify(readEnvelope());
-  else throw new Error('Usage: arc1-source read FILE | arc1-source verify < envelope.json');
+  else throw new Error('Usage: abap-rap-mcp-source read FILE | abap-rap-mcp-source verify < envelope.json');
   const json = JSON.stringify(result);
   if (Buffer.byteLength(json) + 1 > ENVELOPE_LIMIT)
     throw new Error(`Encoded envelope exceeds ${ENVELOPE_LIMIT} bytes.`);
   process.stdout.write(`${json}\n`);
 } catch (error) {
-  process.stderr.write(`arc1-source: ${error instanceof Error ? error.message : 'Source transfer failed'}\n`);
+  process.stderr.write(`abap-rap-mcp-source: ${error instanceof Error ? error.message : 'Source transfer failed'}\n`);
   process.exitCode = 1;
 }

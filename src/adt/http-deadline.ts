@@ -19,6 +19,8 @@ export interface AdtRequestOptions extends RequestDeadlineOptions {
   suppressNotFoundLog?: boolean;
   /** Capability probe: all non-2xx responses are expected evidence, not warning noise. */
   probe?: boolean;
+  /** Explicitly suppress automatic browser SSO popup (e.g. non-interactive startup preflight or post-login retry). */
+  skipAutoSso?: boolean;
   /** Explicit post-content-decoding response allowance for a guarded data operation. */
   responseBudget?: DataResponseBudget;
   /** Retain the UTF-8 byte order mark in successful verbatim source responses. */

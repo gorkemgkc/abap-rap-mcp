@@ -52,7 +52,7 @@ it.each([
   expect(posts).toBe(2);
   expect(received.filter((r) => r.method === 'HEAD')).toHaveLength(2);
   expect(received.some((r) => r.path.includes('/http/sessions'))).toBe(true);
-  expect(received.map((r) => r.agent)).toEqual(received.map(() => override ?? `arc-1/${version}`));
+  expect(received.map((r) => r.agent)).toEqual(received.map(() => override ?? `abap-rap-mcp/${version}`));
 });
 
 it('gives the CLI override precedence and records its configuration source', () => {

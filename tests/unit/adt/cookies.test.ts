@@ -119,4 +119,9 @@ describe('resolveCookies', () => {
       fixture.cleanup();
     }
   });
+
+  it('returns empty cookies instead of throwing ENOENT when cookieFile does not exist yet', () => {
+    const nonExistent = join(tmpdir(), 'abap-rap-mcp-nonexistent-cookies-12345.txt');
+    expect(resolveCookies(nonExistent, undefined)).toEqual({});
+  });
 });

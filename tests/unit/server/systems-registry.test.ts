@@ -251,4 +251,67 @@ describe('SystemsRegistry — multi-system routing & hot-reload', () => {
       registry.close();
     }
   });
+
+  it('auto-assigns cookieFile without ENOENT and authenticates via fetchCsrfToken before probe or login when SAP_AUTO_SSO=true', async () => {
+    writeSystemsDoc({
+      systems: {
+        newsys: {
+          label: 'New Cloud System',
+          url: 'https://newsys.example.sap',
+          client: '100',
+          allowWrites: false,
+          allowedPackages: ['ZSD'],
+        },
+      },
+    });
+
+    const probeOrder: string[] = [];
+    const registry = new SystemsRegistry(
+      systemsFile,
+      { ...DEFAULT_CONFIG },
+      {
+        buildAdtConfig: (cfg) => buildAdtConfig(cfg),
+        probeClientFeatures: vi.fn(async () => {
+          probeOrder.push('probe');
+        }),
+        isAutoSsoEnabled: () => true,
+      },
+    );
+
+    const entry = registry.listEntries()[0];
+    // Auto-assigned cookieFile next to systems.json, and no ENOENT thrown despite file not existing!
+    expect(entry.config.cookieFile).toBe(join(tempDir, 'cookies-newsys.txt'));
+
+    const csrfSpy = vi.spyOn(entry.client.http, 'fetchCsrfToken').mockImplementation(async () => {
+      probeOrder.push('auth');
+      return '/sap/bc/adt/core/discovery';
+    });
+
+    // 1. Explicit SAPManage(action="probe") authenticates BEFORE forwarding to probe
+    const probeCall = await registry.prepareToolCall('SAPManage', {
+      system: 'newsys',
+      action: 'probe',
+    });
+    expect(probeCall.handled).toBe(false);
+    expect(csrfSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Explicit SAPManage(action="login") forces auth verification and runs probe after auth
+    probeOrder.length = 0;
+    const loginCall = await registry.prepareToolCall('SAPManage', {
+      system: 'newsys',
+      action: 'login',
+    });
+    expect(loginCall.handled).toBe(true);
+    if (loginCall.handled) {
+      expect(loginCall.result.isError).toBeFalsy();
+      const loginPayload = JSON.parse((loginCall.result.content as Array<{ text: string }>)[0].text);
+      expect(loginPayload).toMatchObject({
+        system: 'newsys',
+        authenticated: true,
+      });
+    }
+    expect(probeOrder).toEqual(['auth', 'probe']);
+
+    registry.close();
+  });
 });

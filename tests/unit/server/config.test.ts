@@ -507,9 +507,9 @@ describe('parseArgs', () => {
     expect(config.transport).toBe('stdio');
   });
 
-  it('defaults serverName to arc-1', () => {
+  it('defaults serverName to abap-rap-mcp', () => {
     const config = parseArgs([]);
-    expect(config.serverName).toBe('arc-1');
+    expect(config.serverName).toBe('abap-rap-mcp');
   });
 
   it('parses ARC1_SERVER_NAME env var', () => {

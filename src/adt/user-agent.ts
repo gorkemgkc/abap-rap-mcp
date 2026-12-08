@@ -1,6 +1,6 @@
 import { VERSION } from '../version.js';
 
-export const DEFAULT_USER_AGENT = `arc-1/${VERSION}`;
+export const DEFAULT_USER_AGENT = `abap-rap-mcp/${VERSION}`;
 
 /** Keep the admin's identifier short and safe to send as one HTTP header. */
 export function resolveSapUserAgent(value?: string): string {

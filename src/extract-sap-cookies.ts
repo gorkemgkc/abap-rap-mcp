@@ -490,7 +490,7 @@ export async function withTemporaryBrowserProfile(
     warn = (message: string) => process.stderr.write(message),
   }: ProfileCleanupOptions = {},
 ): Promise<void> {
-  const dir = makeDir(join(tmpdir(), 'arc1-cookie-extract-'));
+  const dir = makeDir(join(tmpdir(), 'abap-rap-mcp-cookie-extract-'));
   const interrupt = new AbortController();
   const onInterrupt = () => interrupt.abort(new Error('Cookie extraction interrupted by SIGINT.'));
   const onTerminate = () => interrupt.abort(new Error('Cookie extraction interrupted by SIGTERM.'));
@@ -573,7 +573,7 @@ export async function run(argv: string[] = process.argv.slice(2)): Promise<void>
       chmodSync(plan.outputPath, 0o600);
 
       process.stderr.write(
-        `Cookies written to ${plan.outputPath} with mode 0600. Use with: SAP_COOKIE_FILE=${plan.outputPath} SAP_URL=${plan.url} arc-1. Rotate regularly — cookies expire.\n`,
+        `Cookies written to ${plan.outputPath} with mode 0600. Use with: SAP_COOKIE_FILE=${plan.outputPath} SAP_URL=${plan.url} abap-rap-mcp. Rotate regularly — cookies expire.\n`,
       );
     },
   );

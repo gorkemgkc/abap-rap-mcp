@@ -10,7 +10,7 @@
  * are exported and passed to ARC-1 for authentication.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * Load cookies from a Netscape-format cookie file.
@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
  * Falls back to key=value format if line doesn't have 7 tab-separated fields.
  */
 export function loadCookiesFromFile(cookieFile: string): Record<string, string> {
+  if (!existsSync(cookieFile)) return {};
   const content = readFileSync(cookieFile, 'utf-8');
   return parseCookieFileContent(content);
 }

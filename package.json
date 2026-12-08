@@ -22,11 +22,9 @@
     "node": ">=22.19"
   },
   "bin": {
-    "abap-rap-mcp": "./bin/arc1.js",
-    "arc-1": "./bin/arc1.js",
-    "arc1": "./bin/arc1.js",
-    "arc1-cli": "./bin/arc1-cli.js",
-    "arc1-source": "./bin/arc1-source.js"
+    "abap-rap-mcp": "./bin/abap-rap-mcp.js",
+    "abap-rap-mcp-cli": "./bin/abap-rap-mcp-cli.js",
+    "abap-rap-mcp-source": "./bin/abap-rap-mcp-source.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

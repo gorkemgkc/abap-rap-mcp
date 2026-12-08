@@ -826,7 +826,7 @@ export class AdtHttpClient {
         if (this.config.cookieFile) this.reloadCookiesFromSource();
 
         const autoSsoAllowed = Boolean(
-          this.config.cookieFile && isAutoSsoEnabled() && options?.probe !== true,
+          this.config.cookieFile && isAutoSsoEnabled() && options?.skipAutoSso !== true && options?.probe !== true,
         );
         const hasAnyCookie = Object.keys(this.config.cookies ?? {}).length > 0;
         if (autoSsoAllowed && !hasAnyCookie) {

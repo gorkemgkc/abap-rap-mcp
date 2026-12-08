@@ -246,7 +246,8 @@ async function performPopupLogin(
   const hostname = parsed.hostname;
   const binary = detectBrowserBinary();
   const port = await allocateLoopbackPort();
-  const profileDir = join(homedir(), '.arc-1', 'sso', ssoProfileDirName(parsed.host));
+  const baseDir = process.env.ABAP_RAP_MCP_HOME?.trim() || join(homedir(), '.abap-rap-mcp');
+  const profileDir = join(baseDir, 'sso', ssoProfileDirName(parsed.host));
   mkdirSync(profileDir, { recursive: true });
 
   const loginUrl = `${baseUrl.replace(/\/$/, '')}/sap/bc/adt/core/discovery${client ? `?sap-client=${encodeURIComponent(client)}` : ''}`;

@@ -8,7 +8,7 @@ export const NATIVE_NAVIGATION_INSTRUCTIONS =
  *  search by default) use this to decide whether to look for ARC-1's tools at all, so it names the
  *  domain first. Keep under 2,048 characters — Claude Code truncates server instructions silently. */
 const SERVER_INSTRUCTIONS = [
-  'Use ARC-1 for SAP ABAP source, CDS/RAP, DDIC, transports, Git, ATC/Unit, SQL/data, syntax/activation and dumps/traces on this system.',
+  'Use abap-rap-mcp for SAP ABAP source, CDS/RAP, DDIC, transports, Git, ATC/Unit, SQL/data, syntax/activation and dumps/traces on this system.',
   '',
   'Fetch targeted evidence:',
   '- Native relationship maps: SAPNavigate(action="relations") when listed; deps is source-derived.',
@@ -22,9 +22,9 @@ const SERVER_INSTRUCTIONS = [
   '- One method: SAPRead(type="CLAS", method="name"). Survey signatures: method="*".',
   '- Find strings: SAPRead(grep="pattern").',
   '- Blast radius of a CDS change: SAPContext(action="impact").',
-  'Where-used counts rows, not unique consumers/runtime calls. Capped results are incomplete; read qualifiers.',
+  'Where-used counts rows, not unique calls; capped results are incomplete.',
   '',
-  'One SAP system per instance; no target selector.',
+  'One SAP system per instance; auto-SSO opens on MCP calls (no shell cookie scripts).',
   NATIVE_NAVIGATION_INSTRUCTIONS,
 ].join('\n');
 

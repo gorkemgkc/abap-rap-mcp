@@ -16,9 +16,11 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAutoSsoEnabled } from '../adt/auto-browser-sso.js';
 import { AdtClient } from '../adt/client.js';
 import type { AdtClientConfig } from '../adt/config.js';
+import { loadCookiesFromFile } from '../adt/cookies.js';
 import { parseBlockedDataSourcesCsv } from '../adt/data-source-name.js';
 import type { SafetyConfig } from '../adt/safety.js';
 import type { Semaphore } from '../adt/semaphore.js';
@@ -77,6 +79,7 @@ export interface SystemRuntimeEntry {
   client: AdtClient;
   cachingLayer: CachingLayer | undefined;
   probePromise?: Promise<void>;
+  ssoVerified?: boolean;
 }
 
 export interface SystemsRegistryDeps {
@@ -89,6 +92,7 @@ export interface SystemsRegistryDeps {
     dataResultSemaphore?: Semaphore,
   ) => Partial<AdtClientConfig>;
   probeClientFeatures: (config: ServerConfig, client: AdtClient) => Promise<void>;
+  isAutoSsoEnabled?: () => boolean;
   adtSemaphore?: Semaphore;
   dataResultSemaphore?: Semaphore;
 }
@@ -182,6 +186,10 @@ export class SystemsRegistry {
     this.refreshIfNeeded();
   }
 
+  private autoSsoActive(): boolean {
+    return (this.deps.isAutoSsoEnabled ?? isAutoSsoEnabled)();
+  }
+
   /** Fast mtime/size stat check; re-parses and hot-updates entries only when the file changed. */
   refreshIfNeeded(): void {
     if (!existsSync(this.filePath)) {
@@ -212,6 +220,8 @@ export class SystemsRegistry {
     }
 
     const defaults = doc.defaults ?? {};
+    const autoSso = this.autoSsoActive();
+    const systemsDir = dirname(this.filePath);
     const nextConfigs = new Map<string, { label: string; config: ServerConfig; fingerprint: string }>();
 
     for (const [rawAlias, profile] of Object.entries(doc.systems)) {
@@ -252,12 +262,22 @@ export class SystemsRegistry {
       const denyActions =
         parseDenyActionsField(profile.denyActions ?? defaults.denyActions) ?? [...this.baseConfig.denyActions];
 
-      const cookieFileRaw = profile.cookieFile ?? defaults.cookieFile;
-      const cookieFile =
-        typeof cookieFileRaw === 'string' && cookieFileRaw.trim() ? expandHomePath(cookieFileRaw) : undefined;
+      const username = String(profile.username ?? defaults.username ?? this.baseConfig.username);
+      const password = String(profile.password ?? defaults.password ?? this.baseConfig.password);
       const cookieStringRaw = profile.cookieString ?? defaults.cookieString;
       const cookieString =
         typeof cookieStringRaw === 'string' && cookieStringRaw.trim() ? cookieStringRaw.trim() : undefined;
+
+      const cookieFileRaw = profile.cookieFile ?? defaults.cookieFile;
+      const hasStaticCredentials = Boolean(username || password || cookieString);
+      // When SAP_AUTO_SSO=true and cookieFile is omitted on a cookie-auth cloud system, auto-assign
+      // `<systemsDir>/cookies-<alias>.txt` so newly added systems work out-of-the-box without manual setup.
+      const cookieFile =
+        typeof cookieFileRaw === 'string' && cookieFileRaw.trim()
+          ? expandHomePath(cookieFileRaw)
+          : autoSso && !hasStaticCredentials
+            ? join(systemsDir, `cookies-${alias}.txt`)
+            : undefined;
 
       const systemTypeRaw = profile.systemType ?? defaults.systemType ?? this.baseConfig.systemType;
       const systemType: ServerConfig['systemType'] =
@@ -275,8 +295,8 @@ export class SystemsRegistry {
         url,
         client: String(profile.client ?? defaults.client ?? this.baseConfig.client).trim() || '100',
         language: String(profile.language ?? defaults.language ?? this.baseConfig.language).trim() || 'EN',
-        username: String(profile.username ?? defaults.username ?? this.baseConfig.username),
-        password: String(profile.password ?? defaults.password ?? this.baseConfig.password),
+        username,
+        password,
         cookieFile,
         cookieString,
         insecure: profile.insecure ?? defaults.insecure ?? this.baseConfig.insecure,
@@ -402,7 +422,7 @@ export class SystemsRegistry {
     };
   }
 
-  /** Inject `system` selector property into every tool definition (and `action="systems"` on SAPManage). */
+  /** Inject `system` selector property into every tool definition (and `action="systems"|"login"` on SAPManage). */
   injectSystemSchema(tool: ToolDefinition): ToolDefinition {
     const entries = this.listEntries();
     const requireSystem = entries.length > 1 && !this.defaultSystem;
@@ -420,10 +440,14 @@ export class SystemsRegistry {
     if (tool.name === 'SAPManage') {
       const actionProp = (properties.action as Record<string, unknown> | undefined) ?? {};
       const existingEnum = Array.isArray(actionProp.enum) ? actionProp.enum.map(String) : [];
-      const nextEnum = existingEnum.includes('systems') ? existingEnum : ['systems', ...existingEnum];
+      const extraActions = ['systems', 'login'].filter((act) => !existingEnum.includes(act));
+      const nextEnum = [...extraActions, ...existingEnum];
       return {
         ...tool,
-        description: `${tool.description}\n- "systems": List configured SAP systems and hot-reloaded package allowlists.`,
+        description:
+          `${tool.description}\n` +
+          '- "systems": List configured SAP systems and hot-reloaded package allowlists.\n' +
+          '- "login": Verify or open the foreground browser SSO login window for the specified system.',
         inputSchema: {
           ...schema,
           properties: {
@@ -468,8 +492,9 @@ export class SystemsRegistry {
       `Configured SAP systems (${entries.length}, hot-reloaded from SAP_SYSTEMS_FILE): ${summary}${more}.`,
       defaultNote,
       'Call SAPManage(action="systems") anytime to inspect live system URLs, clients, and hot-reloaded allowedPackages.',
+      'SSO login: When SAP_AUTO_SSO=true, NEVER run external cookie scripts via terminal/shell; call SAPManage(action="login", system="<alias>") or any MCP tool (e.g. SAPRead) to open the foreground browser SSO popup automatically.',
       '',
-      'Use ARC-1 for SAP ABAP source, CDS/RAP, DDIC, transports, Git, ATC/Unit, SQL/data, syntax/activation and dumps/traces.',
+      'Use abap-rap-mcp for SAP ABAP source, CDS/RAP, DDIC, transports, Git, ATC/Unit, SQL/data, syntax/activation and dumps/traces.',
       '- Native relationship maps: SAPNavigate(action="relations") when listed; deps is source-derived.',
       '- Understanding an object: SAPContext(action="deps") returns available KTD and dependency contracts.',
       '- Use SAPRead afterwards for exact implementation, method bodies or known references.',
@@ -484,6 +509,11 @@ export class SystemsRegistry {
     return [...this.entries.values()].map((e) => `${e.id} (${e.label})`).join(', ');
   }
 
+  private hasStoredCookies(entry: SystemRuntimeEntry): boolean {
+    if (!entry.config.cookieFile || !existsSync(entry.config.cookieFile)) return false;
+    return Object.keys(loadCookiesFromFile(entry.config.cookieFile)).length > 0;
+  }
+
   private buildSystemsListResult(filterAlias?: string): Record<string, unknown> {
     const filter = filterAlias?.trim().toLowerCase();
     const systems = [...this.entries.values()]
@@ -494,6 +524,7 @@ export class SystemsRegistry {
         url: e.config.url,
         client: e.config.client,
         systemType: e.config.systemType,
+        hasSavedCookies: this.hasStoredCookies(e),
         allowWrites: e.config.allowWrites,
         allowTransportWrites: e.config.allowTransportWrites,
         allowDataPreview: e.config.allowDataPreview,
@@ -506,6 +537,7 @@ export class SystemsRegistry {
         toolJson({
           systemsFile: this.filePath,
           hotReload: true,
+          autoSso: this.autoSsoActive(),
           defaultSystem: this.defaultSystem ?? null,
           systemCount: systems.length,
           systems,
@@ -514,8 +546,27 @@ export class SystemsRegistry {
     };
   }
 
+  /**
+   * Ensure a cookie-based auto-SSO system has a valid authenticated session BEFORE probing features.
+   * Calling `fetchCsrfToken()` without `{ probe: true }` automatically opens the foreground browser
+   * SSO popup once when cookies are missing, empty, or expired (`401` / SAML HTML login page).
+   */
+  private async ensureSystemAuthenticated(entry: SystemRuntimeEntry, forceVerify = false): Promise<void> {
+    if (!entry.config.cookieFile) return;
+    const missingCookies = !this.hasStoredCookies(entry);
+    if (!forceVerify && entry.ssoVerified && !missingCookies) return;
+    if (missingCookies) {
+      entry.client.http.markCookiesStale();
+    }
+    await entry.client.http.fetchCsrfToken();
+    entry.ssoVerified = true;
+  }
+
   /** Ensure one lazy feature/discovery probe has run for the selected system connection. */
-  async ensureSystemProbed(entry: SystemRuntimeEntry): Promise<void> {
+  async ensureSystemProbed(entry: SystemRuntimeEntry, forceReprobe = false): Promise<void> {
+    if (forceReprobe) {
+      entry.probePromise = undefined;
+    }
     if (!entry.probePromise) {
       entry.probePromise = (async () => {
         try {
@@ -530,8 +581,8 @@ export class SystemsRegistry {
   }
 
   /**
-   * Hot-reload `systems.json` if modified on disk, handle `SAPManage(action="systems")`,
-   * or resolve the target `SystemRuntimeEntry` and strip `system` from tool arguments.
+   * Hot-reload `systems.json` if modified on disk, handle `SAPManage(action="systems" | "login")`,
+   * pre-authenticate auto-SSO systems before probing, and strip `system` from tool arguments.
    */
   async prepareToolCall(toolName: string, rawArgs: Record<string, unknown>): Promise<PreparedSystemCall> {
     try {
@@ -547,8 +598,9 @@ export class SystemsRegistry {
 
     const { system: rawSystem, ...strippedArgs } = rawArgs;
     const requested = typeof rawSystem === 'string' ? rawSystem.trim().toLowerCase() : '';
+    const manageAction = toolName === 'SAPManage' ? String(strippedArgs.action ?? '').trim().toLowerCase() : '';
 
-    if (toolName === 'SAPManage' && String(strippedArgs.action ?? '').trim().toLowerCase() === 'systems') {
+    if (manageAction === 'systems') {
       if (requested && !this.entries.has(requested)) {
         return {
           handled: true,
@@ -598,10 +650,66 @@ export class SystemsRegistry {
       };
     }
 
+    if (manageAction === 'login') {
+      if (!entry.config.cookieFile) {
+        return {
+          handled: true,
+          result: {
+            ...errorResult(
+              `System "${entry.id}" has no cookieFile configured (and SAP_AUTO_SSO is not enabled for automatic cookie file assignment).`,
+            ),
+          },
+        };
+      }
+      try {
+        await this.ensureSystemAuthenticated(entry, true);
+        await this.ensureSystemProbed(entry, true);
+        return {
+          handled: true,
+          result: {
+            ...textResult(
+              toolJson({
+                system: entry.id,
+                label: entry.label,
+                url: entry.config.url,
+                client: entry.config.client,
+                authenticated: true,
+                hasSavedCookies: this.hasStoredCookies(entry),
+              }),
+            ),
+          },
+        };
+      } catch (err) {
+        return {
+          handled: true,
+          result: {
+            ...errorResult(
+              `SSO login failed for system "${entry.id}" (${entry.config.url}): ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          },
+        };
+      }
+    }
+
+    // When SAP_AUTO_SSO=true, authenticate BEFORE running any probe (including explicit SAPManage action="probe")
+    // so missing/expired cookies open the foreground SSO popup immediately instead of failing probe with 401.
+    if (this.autoSsoActive() && entry.config.cookieFile) {
+      try {
+        await this.ensureSystemAuthenticated(entry);
+      } catch (err) {
+        return {
+          handled: true,
+          result: {
+            ...errorResult(
+              `SSO authentication did not complete for system "${entry.id}" (${entry.config.url}): ${err instanceof Error ? err.message : String(err)}. Retry the MCP tool call to open the SSO window again.`,
+            ),
+          },
+        };
+      }
+    }
+
     // Skip pre-probe when the caller explicitly requested SAPManage(action="probe"), which runs its own probe.
-    const isExplicitProbe =
-      toolName === 'SAPManage' && String(strippedArgs.action ?? '').trim().toLowerCase() === 'probe';
-    if (!isExplicitProbe) {
+    if (manageAction !== 'probe') {
       await this.ensureSystemProbed(entry);
     }
 

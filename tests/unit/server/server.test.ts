@@ -101,7 +101,7 @@ describe('MCP Server', () => {
   });
 
   it.each([
-    ['default', DEFAULT_CONFIG, 'arc-1'],
+    ['default', DEFAULT_CONFIG, 'abap-rap-mcp'],
     ['custom', { ...DEFAULT_CONFIG, serverName: 'arc1-erp-dev' }, 'arc1-erp-dev'],
   ])('advertises the %s server name and version in the initialize handshake', async (_label, config, expectedName) => {
     expect((await initializeServer(config)).version).toEqual({ name: expectedName, version: VERSION });
@@ -112,7 +112,7 @@ describe('MCP Server', () => {
     const labeled = (await initializeServer({ ...DEFAULT_CONFIG, systemLabel: 'ERP production (read-only)' }))
       .instructions;
 
-    expect(baseline).toMatch(/^Use ARC-1 for SAP ABAP source/);
+    expect(baseline).toMatch(/^Use abap-rap-mcp for SAP ABAP source/);
     expect(baseline).not.toContain('Connected SAP system:');
     expect(labeled).toBe(`Connected SAP system: ERP production (read-only).\n\n${baseline}`);
   });

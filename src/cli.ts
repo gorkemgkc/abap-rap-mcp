@@ -416,8 +416,8 @@ export function createCliProgram(options: CreateCliProgramOptions = {}): Command
   const program = new Command();
 
   program
-    .name('arc1')
-    .description('ARC-1 — MCP Server and CLI for SAP ABAP Systems')
+    .name('abap-rap-mcp')
+    .description('abap-rap-mcp — MCP Server and CLI for SAP ABAP Cloud & RAP Systems')
     .version(VERSION)
     .exitOverride()
     .allowUnknownOption(false)
@@ -797,8 +797,8 @@ export function createCliProgram(options: CreateCliProgramOptions = {}): Command
 
   program
     .command('version')
-    .description('Show ARC-1 version')
-    .action(() => console.log(`ARC-1 v${VERSION}`));
+    .description('Show abap-rap-mcp version')
+    .action(() => console.log(`abap-rap-mcp v${VERSION}`));
 
   const configCommand = program.command('config').description('Configuration inspection');
   registerIdeConfigCommand(configCommand);
@@ -832,7 +832,7 @@ export function createCliProgram(options: CreateCliProgramOptions = {}): Command
         return;
       }
 
-      console.log('ARC-1 effective authorization policy');
+      console.log('abap-rap-mcp effective authorization policy');
       console.log('────────────────────────────────────');
       const fields = [
         ['allowWrites', config.allowWrites],

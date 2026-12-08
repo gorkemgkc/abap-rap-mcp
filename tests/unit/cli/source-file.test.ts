@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
 
-const directory = mkdtempSync(join(tmpdir(), 'arc1-source-'));
-const command = fileURLToPath(new URL('../../../bin/arc1-source.js', import.meta.url));
+const directory = mkdtempSync(join(tmpdir(), 'abap-rap-mcp-source-'));
+const command = fileURLToPath(new URL('../../../bin/abap-rap-mcp-source.js', import.meta.url));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 function run(args: string[], input?: string) {
   return spawnSync(process.execPath, [command, ...args], { input, encoding: 'utf8', maxBuffer: 400_000 });
