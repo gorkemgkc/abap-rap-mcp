@@ -182,7 +182,7 @@ describe('SAPWrite action="generate"', () => {
     ],
     ['denied action', { config: { denyActions: ['SAPWrite.generate'] } }, 'SAP_DENY_ACTIONS'],
     ['not a table', { args: { type: 'DDLS' } }, 'type="TABL"'],
-    ['unknown generator', { args: { generator: 'smbc' } }, 'generator'],
+    ['unknown generator', { args: { generator: 'unknown-gen' } }, 'generator'],
   ] as const)('refuses before any SAP request: %s', async (_label, setup, message) => {
     sap();
     const s = setup as { safety?: object; args?: object; config?: object };
@@ -354,6 +354,45 @@ describe('SAPWrite action="generate"', () => {
     const result = await generate({}, client(), { minimalErrors: true });
     expect(result.content[0].text).toContain('SAP generation failed: SAP answered HTTP 500');
     expect(result.content[0].text).toContain('"state":"found"');
+  });
+
+  it('resolves SMBC TOBJ/TOB T-suffixed transport object on collision check and post-run read-back', async () => {
+    const preview = `<adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core">
+      <adtcore:objectReference adtcore:uri="/sap/bc/adt/bct/smbc/objects/ztravel_cfg" adtcore:type="SMBC/TYP" adtcore:name="ZTRAVEL_CFG" adtcore:description="CREATE"/>
+      <adtcore:objectReference adtcore:uri="/sap/bc/adt/transportobject/objects/ztravel_cfg" adtcore:type="TOBJ/TOB" adtcore:name="ZTRAVEL_CFG" adtcore:description="CREATE"/>
+    </adtcore:objectReferences>`;
+    let ran = false;
+    mockFetch.mockImplementation(async (raw, init) => {
+      const url = new URL(String(raw));
+      const method = String(init?.method ?? 'GET');
+      const ok = (body: string) => mockResponse(200, body, { 'x-csrf-token': 'T' });
+      if (url.pathname === '/sap/bc/adt/repository/generators') return ok(fixture('758-uiservice-feed.xml'));
+      if (url.pathname === '/sap/bc/adt/ddic/tables/ztravel') return ok('<blue:blueSource adtcore:version="active"/>');
+      if (url.pathname === '/sap/bc/adt/bct/generators/smbc/content') return ok(fixture('758-uiservice-content.json'));
+      if (url.pathname === '/sap/bc/adt/bct/generators/smbc/validation')
+        return ok(fixture('758-uiservice-validation.xml'));
+      if (url.pathname === '/sap/bc/adt/bct/generators/smbc/preview') return ok(preview);
+      if (url.pathname === '/sap/bc/adt/bct/generators/smbc' && method === 'POST') {
+        ran = true;
+        return ok(fixture('758-uiservice-run.xml'));
+      }
+      if (ran && url.pathname === '/sap/bc/adt/bct/smbc/objects/ztravel_cfg') {
+        return ok('<x adtcore:name="ZTRAVEL_CFG"><adtcore:packageRef adtcore:name="$TMP"/></x>');
+      }
+      // SAP creates TOBJ with the trailing 'T' suffix (404 at unsuffixed preview URI, 200 at ...t)
+      if (ran && url.pathname === '/sap/bc/adt/transportobject/objects/ztravel_cfgt') {
+        return ok('<x adtcore:name="ZTRAVEL_CFGT"><adtcore:packageRef adtcore:name="$TMP"/></x>');
+      }
+      return mockResponse(404, 'not found');
+    });
+
+    const result = await generate({ generator: 'smbc' });
+    expect(result.isError, result.content[0].text).toBeUndefined();
+    const body = json(result.content[0].text);
+    expect(body.objects).toEqual([
+      { type: 'SMBC/TYP', name: 'ZTRAVEL_CFG', state: 'found' },
+      { type: 'TOBJ/TOB', name: 'ZTRAVEL_CFGT', state: 'found' },
+    ]);
   });
 
   describe('transportable package', () => {

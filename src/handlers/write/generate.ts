@@ -16,6 +16,7 @@ import {
   previewObjects,
   proposeInput,
   runGenerator,
+  SERVICE_GENERATORS,
   type ServiceGeneratorName,
   tableUri,
   validateInput,
@@ -49,6 +50,28 @@ async function readOrMissing(client: AdtClient, path: string): Promise<string | 
   }
 }
 const exists = async (client: AdtClient, path: string) => (await readOrMissing(client, path)) !== undefined;
+
+/**
+ * Read a planned object back from SAP. SMBC previews TOBJ/TOB without its 1-char transport-object
+ * type suffix (e.g. ZFOO at /sap/bc/adt/transportobject/objects/zfoo), whereas SAP creates and
+ * records the suffixed R3TR TOBJ (e.g. ZFOOT at .../zfoot for table maintenance objects).
+ */
+async function readPlannedObject(
+  client: AdtClient,
+  object: PlannedObject,
+): Promise<{ metadata: string | undefined; actualName: string }> {
+  const direct = await readOrMissing(client, object.uri);
+  if (direct !== undefined) return { metadata: direct, actualName: object.name };
+  if (object.type.startsWith('TOBJ')) {
+    for (const suffix of ['t', 'v', 'l', 's']) {
+      const suffixed = await readOrMissing(client, `${object.uri}${suffix}`);
+      if (suffixed !== undefined) {
+        return { metadata: suffixed, actualName: `${object.name}${suffix.toUpperCase()}` };
+      }
+    }
+  }
+  return { metadata: undefined, actualName: object.name };
+}
 // Every generated type (7.58, 8.16, BTP; NONT/RONT included) carries adtcore:packageRef in its metadata.
 const packageOf = (metadata: string) => /packageRef\b[^>]*\bname="([^"]*)"/.exec(metadata)?.[1]?.toUpperCase() ?? '';
 
@@ -122,7 +145,8 @@ export async function writeActionGenerate(
   const packageName = upper(args.package) || LOCAL; // like create: no package means $TMP
   const transport = upper(args.transport) || undefined;
   const dryRun = args.dryRun === true;
-  if (!generator) return errorResult('"generator" is required: "ui-service", "webapi-service", or "smbc".');
+  if (!generator || !Object.hasOwn(SERVICE_GENERATORS, generator))
+    return errorResult('"generator" is required: "ui-service", "webapi-service", or "smbc".');
   if (args.type !== 'TABL') {
     return errorResult(
       'action="generate" needs type="TABL" and the name of an active database table (not a structure, view or CDS entity).',
@@ -212,14 +236,17 @@ export async function writeActionGenerate(
       }),
     );
   }
-  const existing: PlannedObject[] = [];
-  for (const object of planned) if (await exists(client, object.uri)) existing.push(object);
+  const existing: Array<{ type: string; name: string }> = [];
+  for (const object of planned) {
+    const found = await readPlannedObject(client, object);
+    if (found.metadata !== undefined) existing.push({ type: object.type, name: found.actualName });
+  }
   if (existing.length) {
     return errorResult(
       toolJson({
         ...report,
         valid: false,
-        existing: existing.map(({ type, name }) => ({ type, name })),
+        existing,
         input,
         next: 'These objects already exist. Rename them through source, or delete them first.',
       }),
@@ -252,14 +279,21 @@ export async function writeActionGenerate(
   const onRequest = transport ? await requestKeys(client, transport).catch(() => undefined) : undefined;
   const results: Array<{ type: string; name: string; state: State }> = [];
   for (const object of planned) {
-    const metadata = await readOrMissing(client, object.uri).catch(() => null);
+    const found = await readPlannedObject(client, object).catch(() => null);
+    const metadata = found ? found.metadata : null;
+    const actualName = found ? found.actualName : object.name;
     let state: State = 'found';
     if (metadata === null || metadata === '') state = 'unknown';
     else if (metadata === undefined) state = 'missing';
     else if (packageOf(metadata) !== packageName) state = 'wrong_package';
     else if (transport && !onRequest) state = 'unknown';
-    else if (onRequest && !onRequest.has(`${object.type.split('/')[0]} ${object.name}`)) state = 'wrong_transport';
-    results.push({ type: object.type, name: object.name, state });
+    else if (
+      onRequest &&
+      !onRequest.has(`${object.type.split('/')[0]} ${actualName}`) &&
+      !onRequest.has(`${object.type.split('/')[0]} ${object.name}`)
+    )
+      state = 'wrong_transport';
+    results.push({ type: object.type, name: actualName, state });
   }
   const result = { ...report, objects: results };
   if (failure !== undefined) {
