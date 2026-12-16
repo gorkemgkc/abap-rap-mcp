@@ -179,6 +179,7 @@ export const SDO_TYPES = [
   'SMBC',
   'UIPG',
   'SFPF',
+  'SIAD',
 ] as const;
 
 /** Curated registry of high-value server-driven object types — keys are exactly SDO_TYPES. */
@@ -385,6 +386,17 @@ export const SDO_REGISTRY = {
     ...BLUE_METADATA,
     sourceFormat: 'json',
     lowercaseName: true,
+  },
+  // Business Role Template – Launchpad Space Template Assignment (AFF JSON source, blues v1).
+  SIAD: {
+    href: '/sap/bc/adt/aps/cloud/iam/siad',
+    label: 'Business Role Template Launchpad Space Template Assignment',
+    createType: 'SIAD',
+    metadataContentType: BLUES_V1,
+    ...BLUE_METADATA,
+    sourceFormat: 'json',
+    lowercaseName: true,
+    schemaCheck: 'full',
   },
 } satisfies Record<(typeof SDO_TYPES)[number], SdoRegistryEntry>;
 

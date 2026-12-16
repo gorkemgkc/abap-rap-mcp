@@ -50,7 +50,7 @@ describe('S/4HANA Cloud & RAP extension pack', () => {
     }
   });
 
-  it('parses S/4HANA Cloud IAM (SIA1/SIA6/SIA7) source inputs and flags follow-up updates', () => {
+  it('parses S/4HANA Cloud IAM (SIA1/SIA6/SIA7/SIA8/SIA9) source inputs and flags follow-up updates', () => {
     expect(iamObjectUrl('SIA6', 'ZAPP_EXT')).toBe('/sap/bc/adt/aps/cloud/iam/sia6/zapp_ext');
     const def = parseCloudIamSource(
       'SIA6',
@@ -60,6 +60,25 @@ describe('S/4HANA Cloud & RAP extension pack', () => {
     expect(def.serviceBinding).toBe('ZUI_MAINT_O4');
     expect(def.publish).toBe(true);
     expect(needsCloudIamFollowUpUpdate('SIA6', def)).toBe(true);
+
+    expect(iamObjectUrl('SIA8', 'Z_BR_TEST')).toBe('/sap/bc/adt/aps/cloud/iam/sia8/z_br_test');
+    const brtDef = parseCloudIamSource(
+      'SIA8',
+      JSON.stringify({ spaceId: 'z_sp_test', scopeDependent: false, publish: true }),
+    );
+    expect(brtDef.fioriSpaceId).toBe('Z_SP_TEST');
+    expect(brtDef.scopeDependent).toBe(false);
+    expect(brtDef.publish).toBe(true);
+    expect(needsCloudIamFollowUpUpdate('SIA8', brtDef)).toBe(true);
+
+    expect(iamObjectUrl('SIA9', 'Z_BR_TEST_0001')).toBe('/sap/bc/adt/aps/cloud/iam/sia9/z_br_test_0001');
+    const assignDef = parseCloudIamSource(
+      'SIA9',
+      JSON.stringify({ businessRoleTemplateId: 'z_br_test', businessCatalogId: 'z_bc_test' }),
+    );
+    expect(assignDef.roleTemplateId).toBe('Z_BR_TEST');
+    expect(assignDef.catalogId).toBe('Z_BC_TEST');
+    expect(needsCloudIamFollowUpUpdate('SIA9', assignDef)).toBe(false);
   });
 
   it('supports SCO2 Inbound Service XML build, parse, and patch', () => {
@@ -88,12 +107,15 @@ describe('S/4HANA Cloud & RAP extension pack', () => {
     expect(info.handlerClass).toBe('ZCL_WEBHOOK_HANDLER');
   });
 
-  it('registers NROB and SFPF in SDO_REGISTRY and smbc in SERVICE_GENERATORS', () => {
+  it('registers NROB, SFPF, and SIAD in SDO_REGISTRY and smbc in SERVICE_GENERATORS', () => {
     expect(isServerDrivenObjectType('NROB')).toBe(true);
     expect(SDO_REGISTRY.NROB.href).toBe('/sap/bc/adt/numberranges/objects');
     expect(isServerDrivenObjectType('SFPF')).toBe(true);
     expect(SDO_REGISTRY.SFPF.href).toBe('/sap/bc/adt/formobjects/sfpf5f');
     expect(SDO_REGISTRY.SFPF.createType).toBe('SFPF/5F');
+    expect(isServerDrivenObjectType('SIAD')).toBe(true);
+    expect(SDO_REGISTRY.SIAD.href).toBe('/sap/bc/adt/aps/cloud/iam/siad');
+    expect(SDO_REGISTRY.SIAD.createType).toBe('SIAD');
     expect(SERVICE_GENERATORS.smbc).toContain('smbc');
   });
 

@@ -305,3 +305,54 @@ describe('SAPRead SIA7', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });
+
+describe('SAPRead SIA8', () => {
+  const name = 'Z_BR_ADMIN';
+  const advertised = discovery.replaceAll('sia6', 'sia8');
+  const xml = `<sia8:sia8 xmlns:sia8="http://www.sap.com/iam/sia8" xmlns:adtcore="http://www.sap.com/adt/core"
+     adtcore:type="SIA8" adtcore:name="${name}"><adtcore:packageRef adtcore:name="ZIAM"/>
+     <sia8:content><sia8:brtID>${name}</sia8:brtID><sia8:scopeDependent>false</sia8:scopeDependent>
+     <sia8:fioriSpaceID>Z_SP_ADMIN</sia8:fioriSpaceID></sia8:content></sia8:sia8>`;
+  beforeEach(() => vi.resetAllMocks());
+
+  it('returns the business role template fields and raw XML', async () => {
+    mockFetch.mockResolvedValueOnce(mockResponse(200, advertised)).mockResolvedValueOnce(definitionResponse(xml));
+    const r = await handleToolCall(createClient(), config, 'SAPRead', { type: 'SIA8', name });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(r.content[0]!.text)).toEqual({
+      type: 'SIA8',
+      name,
+      package: 'ZIAM',
+      brtId: name,
+      fioriSpaceId: 'Z_SP_ADMIN',
+      scopeDependent: false,
+      definition: xml,
+    });
+  });
+});
+
+describe('SAPRead SIA9', () => {
+  const name = 'Z_BR_ADMIN_0001';
+  const advertised = discovery.replaceAll('sia6', 'sia9');
+  const xml = `<sia9:sia9 xmlns:sia9="http://www.sap.com/iam/sia9" xmlns:adtcore="http://www.sap.com/adt/core"
+     adtcore:type="SIA9" adtcore:name="${name}"><adtcore:packageRef adtcore:name="ZIAM"/>
+     <sia9:content><sia9:templateCatalogAssignmentID>${name}</sia9:templateCatalogAssignmentID>
+     <sia9:businessRoleTemplateID>Z_BR_ADMIN</sia9:businessRoleTemplateID>
+     <sia9:businessCatalogID>Z_BC_ADMIN</sia9:businessCatalogID></sia9:content></sia9:sia9>`;
+  beforeEach(() => vi.resetAllMocks());
+
+  it('returns the role-template catalog assignment IDs and raw XML', async () => {
+    mockFetch.mockResolvedValueOnce(mockResponse(200, advertised)).mockResolvedValueOnce(definitionResponse(xml));
+    const r = await handleToolCall(createClient(), config, 'SAPRead', { type: 'SIA9', name });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(r.content[0]!.text)).toEqual({
+      type: 'SIA9',
+      name,
+      package: 'ZIAM',
+      assignmentId: name,
+      roleTemplateId: 'Z_BR_ADMIN',
+      catalogId: 'Z_BC_ADMIN',
+      definition: xml,
+    });
+  });
+});

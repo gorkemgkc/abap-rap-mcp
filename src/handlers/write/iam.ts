@@ -9,7 +9,7 @@ import {
   updateCloudIamObject,
 } from '../../adt/iam-cloud.js';
 import type { LocalIamCreateType } from '../../adt/iam-definition-type.js';
-import { checkPackage } from '../../adt/safety.js';
+import { checkOperation, checkPackage, OperationType } from '../../adt/safety.js';
 import type { CachingLayer } from '../../cache/caching-layer.js';
 import type { ServerConfig } from '../../server/types.js';
 import { type CacheSecurityContext, invalidateInactiveList } from '../cache-security.js';
@@ -18,6 +18,9 @@ import { enforceAllowedPackageForObjectUrl } from '../write-helpers.js';
 import { resolveCreateTransport } from './create-transport.js';
 
 const METADATA_ACCEPT = 'application/vnd.sap.adt.blues.v1+xml';
+
+const isPublishableIam = (type: LocalIamCreateType): type is 'SIA1' | 'SIA6' | 'SIA8' =>
+  type === 'SIA1' || type === 'SIA6' || type === 'SIA8';
 
 export async function writeLocalIamObject(
   client: AdtClient,
@@ -32,6 +35,9 @@ export async function writeLocalIamObject(
   if (action !== 'create' && action !== 'update' && action !== 'delete') {
     return errorResult(`${type} supports create, update, and delete.`);
   }
+  const opType =
+    action === 'delete' ? OperationType.Delete : action === 'update' ? OperationType.Update : OperationType.Create;
+  checkOperation(client.safety, opType, `${action[0]!.toUpperCase()}${action.slice(1)}${type}`);
   const url = iamObjectUrl(type, name);
   const label = `Operations on ${type} '${name}'`;
   let transport = typeof args.transport === 'string' ? args.transport.trim() || undefined : undefined;
@@ -55,7 +61,7 @@ export async function writeLocalIamObject(
   if (typeof args.description === 'string' && def.description === undefined) {
     def.description = args.description;
   }
-  const shouldPublish = (type === 'SIA1' || type === 'SIA6') && def.publish === true;
+  const shouldPublish = isPublishableIam(type) && def.publish === true;
 
   if (action === 'update') {
     await enforceAllowedPackageForObjectUrl(client, url, label, METADATA_ACCEPT);
@@ -67,7 +73,7 @@ export async function writeLocalIamObject(
       if (hasFields) {
         await updateCloudIamObject(client.http, client.safety, type, name, def, transport);
       }
-      if (shouldPublish && (type === 'SIA1' || type === 'SIA6')) {
+      if (shouldPublish && isPublishableIam(type)) {
         await publishCloudIamObject(client.http, client.safety, type, name);
       }
     } finally {
@@ -77,6 +83,14 @@ export async function writeLocalIamObject(
   }
 
   // action === 'create'
+  if (type === 'SIA7' && (!def.catalogId || !def.appId)) {
+    return errorResult('Creating SIA7 requires `source` with `{"catalogId": "Z...", "appId": "Z..."}`.');
+  }
+  if (type === 'SIA9' && (!def.roleTemplateId || !def.catalogId)) {
+    return errorResult(
+      'Creating SIA9 requires `source` with `{"roleTemplateId": "Z_BR_...", "catalogId": "Z_BC_..."}`.',
+    );
+  }
   const pkg = String(args.package ?? '').trim().toUpperCase();
   if (!pkg) return errorResult(`${type} create requires "package" (e.g. ZMY_PKG).`);
   await checkPackage(client.safety, pkg, client.getPackageHierarchyResolver());
@@ -86,12 +100,13 @@ export async function writeLocalIamObject(
     transport = resolved.transport;
   }
 
+  const defaultDesc = type === 'SIA9' ? (def.catalogId ?? name.toUpperCase()) : name.toUpperCase();
   try {
-    await createCloudIamObject(client, type, name, pkg, def.description ?? name.toUpperCase(), def, transport);
+    await createCloudIamObject(client, type, name, pkg, def.description ?? defaultDesc, def, transport);
     if (needsCloudIamFollowUpUpdate(type, def)) {
       await updateCloudIamObject(client.http, client.safety, type, name, def, transport);
     }
-    if (shouldPublish && (type === 'SIA1' || type === 'SIA6')) {
+    if (shouldPublish && isPublishableIam(type)) {
       await publishCloudIamObject(client.http, client.safety, type, name);
     }
   } finally {

@@ -1,12 +1,14 @@
 /**
- * S/4HANA Public Cloud & ABAP Cloud IAM authoring (SIA1 Business Catalog, SIA6 IAM App, SIA7 Assignment).
+ * S/4HANA Public Cloud & ABAP Cloud IAM authoring (SIA1 Business Catalog, SIA6 IAM App,
+ * SIA7 Catalog–App Assignment, SIA8 Business Role Template, SIA9 Role Template–Catalog Assignment).
  *
  * Supports transportable customer packages (Z*, /NS/*) as well as local packages, plus:
- *   - Create SIA1, SIA6 (appType EXT or MBC), SIA7 (catalogId + appId)
- *   - Update SIA1 / SIA6 (description, ui5AppId, OData service binding / services, or full XML)
+ *   - Create SIA1, SIA6 (appType EXT or MBC), SIA7 (catalogId + appId), SIA8 (role template), SIA9 (roleTemplateId + catalogId)
+ *   - Update SIA1 / SIA6 / SIA8 (description, ui5AppId, OData service binding / services, fioriSpaceId, scopeDependent, or full XML)
  *   - Publish Locally:
  *       SIA6 -> POST /sap/bc/adt/aps/cloud/iam/sia6/publish?application={NAME}
  *       SIA1 -> POST /sap/bc/adt/aps/cloud/iam/sia1/$publish?businessCatalogID={NAME}
+ *       SIA8 -> POST /sap/bc/adt/aps/cloud/iam/sia8/$publish?brtID={NAME}
  *   - Delete via /sap/bc/adt/deletion/check + /sap/bc/adt/deletion/delete
  */
 import { XMLValidator } from 'fast-xml-parser';
@@ -36,6 +38,9 @@ export interface CloudIamDefinition {
   services?: IamServiceInput[];
   catalogId?: string;
   appId?: string;
+  roleTemplateId?: string;
+  fioriSpaceId?: string;
+  scopeDependent?: boolean;
   xml?: string;
   publish?: boolean;
 }
@@ -72,8 +77,22 @@ export function parseCloudIamSource(type: LocalIamCreateType, source: string): C
   if (obj.appType === 'EXT' || obj.appType === 'MBC') def.appType = obj.appType;
   if (typeof obj.ui5AppId === 'string') def.ui5AppId = obj.ui5AppId.trim();
   if (typeof obj.serviceBinding === 'string') def.serviceBinding = obj.serviceBinding.trim().toUpperCase();
-  if (typeof obj.catalogId === 'string') def.catalogId = obj.catalogId.trim().toUpperCase();
-  if (typeof obj.appId === 'string') def.appId = obj.appId.trim().toUpperCase();
+  const rawCatalog = obj.catalogId ?? obj.businessCatalogId ?? obj.businessCatalogID;
+  if (typeof rawCatalog === 'string' && rawCatalog.trim()) def.catalogId = rawCatalog.trim().toUpperCase();
+  const rawApp = obj.appId ?? obj.appID;
+  if (typeof rawApp === 'string' && rawApp.trim()) def.appId = rawApp.trim().toUpperCase();
+  const rawRoleTemplate =
+    obj.roleTemplateId ??
+    obj.businessRoleTemplateId ??
+    obj.businessRoleTemplateID ??
+    obj.businessRoleTemplate ??
+    obj.brtId;
+  if (typeof rawRoleTemplate === 'string' && rawRoleTemplate.trim()) {
+    def.roleTemplateId = rawRoleTemplate.trim().toUpperCase();
+  }
+  const rawSpace = obj.fioriSpaceId ?? obj.fioriSpaceID ?? obj.spaceId ?? obj.launchpadSpaceTemplate;
+  if (typeof rawSpace === 'string') def.fioriSpaceId = rawSpace.trim().toUpperCase();
+  if (typeof obj.scopeDependent === 'boolean') def.scopeDependent = obj.scopeDependent;
   if (typeof obj.xml === 'string') {
     if (/<!DOCTYPE|<!ENTITY/i.test(obj.xml) || XMLValidator.validate(obj.xml) !== true) {
       throw new AdtError(`Invalid XML in ${type} source.xml.`);
@@ -151,6 +170,25 @@ export async function createCloudIamObject(
       `<sia7:businessCatalogAppAssignmentID>${escapeXmlAttr(upperName)}</sia7:businessCatalogAppAssignmentID>` +
       `<sia7:businessCatalogID>${escapeXmlAttr(def.catalogId)}</sia7:businessCatalogID>` +
       `<sia7:appID>${escapeXmlAttr(def.appId)}</sia7:appID>`;
+  } else if (type === 'SIA9') {
+    if (!def.roleTemplateId || !def.catalogId) {
+      throw new AdtError(
+        'Creating SIA9 requires `source` with `{"roleTemplateId": "Z_BR_...", "catalogId": "Z_BC_..."}`.',
+      );
+    }
+    content =
+      `<sia9:templateCatalogAssignmentID>${escapeXmlAttr(upperName)}</sia9:templateCatalogAssignmentID>` +
+      `<sia9:businessRoleTemplateID>${escapeXmlAttr(def.roleTemplateId)}</sia9:businessRoleTemplateID>` +
+      `<sia9:businessCatalogID>${escapeXmlAttr(def.catalogId)}</sia9:businessCatalogID>`;
+  } else if (type === 'SIA8') {
+    const scopeDep = def.scopeDependent === true ? 'true' : 'false';
+    const spaceXml = def.fioriSpaceId
+      ? `<sia8:fioriSpaceID>${escapeXmlAttr(def.fioriSpaceId)}</sia8:fioriSpaceID>`
+      : '<sia8:fioriSpaceID/>';
+    content =
+      `<sia8:brtID>${escapeXmlAttr(upperName)}</sia8:brtID>` +
+      `<sia8:scopeDependent>${scopeDep}</sia8:scopeDependent>` +
+      spaceXml;
   } else if (type === 'SIA1') {
     content = `<sia1:businessCatalogID>${escapeXmlAttr(upperName)}</sia1:businessCatalogID>`;
   } else {
@@ -173,8 +211,13 @@ export async function createCloudIamObject(
 }
 
 export function needsCloudIamFollowUpUpdate(type: LocalIamCreateType, def: CloudIamDefinition): boolean {
-  if (type === 'SIA7') return false;
-  return Boolean(def.xml || def.ui5AppId !== undefined || def.serviceBinding || (def.services && def.services.length > 0));
+  if (type === 'SIA7' || type === 'SIA9') return false;
+  if (type === 'SIA8') {
+    return Boolean(def.xml || def.fioriSpaceId !== undefined || def.scopeDependent !== undefined);
+  }
+  return Boolean(
+    def.xml || def.ui5AppId !== undefined || def.serviceBinding || (def.services && def.services.length > 0),
+  );
 }
 
 export async function updateCloudIamObject(
@@ -185,7 +228,9 @@ export async function updateCloudIamObject(
   def: CloudIamDefinition,
   transport?: string,
 ): Promise<void> {
-  if (type === 'SIA7') throw new AdtError('SIA7 assignments cannot be updated in place; delete and recreate instead.');
+  if (type === 'SIA7' || type === 'SIA9') {
+    throw new AdtError(`${type} assignments cannot be updated in place; delete and recreate instead.`);
+  }
   checkOperation(safety, OperationType.Update, `Update${type}`);
   const term = type.toLowerCase();
   const url = iamObjectUrl(type, name);
@@ -222,6 +267,12 @@ export async function updateCloudIamObject(
           .join('');
         body = replaceOrInsertIamTag(body, 'sia6', 'services', `${serviceFragment}${customServices}`);
       }
+      if (type === 'SIA8' && def.fioriSpaceId !== undefined) {
+        body = replaceOrInsertIamTag(body, 'sia8', 'fioriSpaceID', escapeXmlAttr(def.fioriSpaceId));
+      }
+      if (type === 'SIA8' && def.scopeDependent !== undefined) {
+        body = replaceOrInsertIamTag(body, 'sia8', 'scopeDependent', def.scopeDependent ? 'true' : 'false');
+      }
     }
     await updateObject(session, safety, url, body, lock.lockHandle, BLUES_V1, transport ?? (lock.corrNr || undefined));
   });
@@ -230,7 +281,7 @@ export async function updateCloudIamObject(
 export async function publishCloudIamObject(
   http: AdtHttpClient,
   safety: SafetyConfig,
-  type: 'SIA1' | 'SIA6',
+  type: 'SIA1' | 'SIA6' | 'SIA8',
   name: string,
 ): Promise<void> {
   checkOperation(safety, OperationType.Update, `Publish${type}`);
@@ -238,8 +289,16 @@ export async function publishCloudIamObject(
   const publishUrl =
     type === 'SIA6'
       ? `/sap/bc/adt/aps/cloud/iam/sia6/publish?application=${encodeURIComponent(upper)}`
-      : `/sap/bc/adt/aps/cloud/iam/sia1/$publish?businessCatalogID=${encodeURIComponent(upper)}`;
-  await http.post(publishUrl, '', 'application/xml', { Accept: 'application/xml, */*' });
+      : type === 'SIA8'
+        ? `/sap/bc/adt/aps/cloud/iam/sia8/$publish?brtID=${encodeURIComponent(upper)}`
+        : `/sap/bc/adt/aps/cloud/iam/sia1/$publish?businessCatalogID=${encodeURIComponent(upper)}`;
+  await http.post(
+    publishUrl,
+    '',
+    'application/xml',
+    { Accept: 'application/xml, */*' },
+    { fetchTimeoutMs: 300_000, retryTransientErrors: false },
+  );
 }
 
 export async function deleteCloudIamObject(

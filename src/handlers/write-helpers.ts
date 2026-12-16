@@ -996,10 +996,10 @@ export async function handleServerDrivenObjectWrite(
   const objUrl = serverDrivenObjectUrl(type, name);
   const schemaCheck = serverDrivenSchemaCheck(type);
   const { metadataContentType } = support;
-  const activationHint =
-    type === 'APLO'
-      ? 'APLO changes are active immediately; no activation is required.'
-      : `Next step: SAPActivate(type="${type}", name="${name}").`;
+  const savesActive = type === 'APLO' || type === 'SIAD';
+  const activationHint = savesActive
+    ? `${type} changes are active immediately; no activation is required.`
+    : `Next step: SAPActivate(type="${type}", name="${name}").`;
 
   const invalidate = ({ bestEffort = false } = {}): void => {
     try {
@@ -1011,14 +1011,44 @@ export async function handleServerDrivenObjectWrite(
     }
   };
 
-  const source = String(args.source ?? '');
+  let source = String(args.source ?? '');
   const hasSourceArg = typeof args.source === 'string' && source.trim() !== '';
   const parseSource = (): { json: unknown } | { error: ToolResult } => {
     if (serverDrivenSourceFormat(type) !== 'json') return { json: undefined };
     try {
-      const json: unknown = JSON.parse(source);
+      let json: unknown = JSON.parse(source);
       if (type === 'UIST' && hasDuplicateUistPages(json)) {
         return { error: errorResult('UIST source.pages contains a duplicate page assignment.') };
+      }
+      if (type === 'SIAD' && json && typeof json === 'object' && !Array.isArray(json)) {
+        const obj = json as Record<string, unknown>;
+        if (!('formatVersion' in obj)) {
+          const roleTemplate =
+            obj.businessRoleTemplate ?? obj.roleTemplateId ?? obj.businessRoleTemplateId ?? obj.businessRoleTemplateID;
+          const spaceTemplate =
+            obj.launchpadSpaceTemplate ?? obj.fioriSpaceId ?? obj.fioriSpaceID ?? obj.spaceId;
+          if (typeof roleTemplate === 'string' && roleTemplate.trim() && typeof spaceTemplate === 'string' && spaceTemplate.trim()) {
+            const rawLang = (client.http.language ?? 'EN').trim().toLowerCase();
+            const isoLang = rawLang.length >= 2 ? rawLang.slice(0, 2) : 'en';
+            const fallbackDesc = String(args.description ?? roleTemplate.trim().toUpperCase());
+            const desc =
+              typeof obj.description === 'string' && obj.description.trim() ? obj.description.trim() : fallbackDesc;
+            const expanded = {
+              formatVersion: '1',
+              header: {
+                description: desc.slice(0, 60),
+                originalLanguage: isoLang,
+                abapLanguageVersion: obj.abapLanguageVersion === 'standard' ? 'standard' : 'cloudDevelopment',
+              },
+              generalInformation: {
+                businessRoleTemplate: roleTemplate.trim().toUpperCase(),
+                launchpadSpaceTemplate: spaceTemplate.trim().toUpperCase(),
+              },
+            };
+            json = expanded;
+            source = JSON.stringify(expanded, null, 2);
+          }
+        }
       }
       return { json };
     } catch {
@@ -1105,7 +1135,7 @@ export async function handleServerDrivenObjectWrite(
         const err =
           cause instanceof AdtError ? cause : new AdtError(cause instanceof Error ? cause.message : String(cause));
         err.creationOutcome = 'confirmed';
-        err.extraHint = `${type} ${name} was created in package ${pkg}${type === 'APLO' ? ' and is active' : ''}, but the follow-up source step failed. Check it with SAPRead before using SAPWrite(action="update") — do not repeat create.`;
+        err.extraHint = `${type} ${name} was created in package ${pkg}${savesActive ? ' and is active' : ''}, but the follow-up source step failed. Check it with SAPRead before using SAPWrite(action="update") — do not repeat create.`;
         throw err;
       } finally {
         invalidate({ bestEffort: true });

@@ -126,6 +126,8 @@ describe('registry sync — JSON-Schema enums equal the registry', () => {
       'SIA1',
       'SIA6',
       'SIA7',
+      'SIA8',
+      'SIA9',
       ...SDO_TYPES,
     ]);
     const expected = typeEnum(config, 'SAPWrite').filter((type) => !excluded.has(type));

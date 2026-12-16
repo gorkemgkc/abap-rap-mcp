@@ -25,7 +25,17 @@ type IamDefinition = {
   '@_type'?: string;
   '@_name'?: string;
   packageRef?: { '@_name'?: string };
-  content?: { appType?: string; businessCatalogAppAssignmentID?: string; businessCatalogID?: string; appID?: string };
+  content?: {
+    appType?: string;
+    businessCatalogAppAssignmentID?: string;
+    businessCatalogID?: string;
+    appID?: string;
+    brtID?: string;
+    fioriSpaceID?: string;
+    scopeDependent?: string | boolean;
+    templateCatalogAssignmentID?: string;
+    businessRoleTemplateID?: string;
+  };
 };
 
 export function parseIamResponseXml(body: string, subject: string): Record<string, unknown> {
@@ -113,6 +123,40 @@ export async function readIamDefinition(
       assignmentId,
       catalogId,
       appId,
+      definition: response.body,
+    };
+  }
+  if (type === 'SIA9') {
+    const assignmentId = stringOrNull(object.content?.templateCatalogAssignmentID);
+    const roleTemplateId = stringOrNull(object.content?.businessRoleTemplateID);
+    const catalogId = stringOrNull(object.content?.businessCatalogID);
+    if (assignmentId?.toUpperCase() !== name.toUpperCase() || !roleTemplateId || !catalogId)
+      throw new AdtError('SIA9 definition has missing or inconsistent assignment IDs.');
+    return {
+      type,
+      name: object['@_name'],
+      package: stringOrNull(object.packageRef?.['@_name']),
+      assignmentId,
+      roleTemplateId,
+      catalogId,
+      definition: response.body,
+    };
+  }
+  if (type === 'SIA8') {
+    const scopeRaw = object.content?.scopeDependent;
+    const scopeDependent =
+      typeof scopeRaw === 'boolean'
+        ? scopeRaw
+        : typeof scopeRaw === 'string' && scopeRaw !== ''
+          ? scopeRaw.toLowerCase() === 'true'
+          : null;
+    return {
+      type,
+      name: object['@_name'],
+      package: stringOrNull(object.packageRef?.['@_name']),
+      brtId: stringOrNull(object.content?.brtID),
+      fioriSpaceId: stringOrNull(object.content?.fioriSpaceID),
+      scopeDependent,
       definition: response.body,
     };
   }

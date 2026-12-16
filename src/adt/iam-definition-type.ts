@@ -6,9 +6,19 @@ export const IAM_DEFINITIONS = {
     operation: 'ReadIamAssignmentDefinition',
     family: 'iam-assignment',
   },
+  SIA8: {
+    label: 'business role template',
+    operation: 'ReadBusinessRoleTemplateDefinition',
+    family: 'iam-role-template',
+  },
+  SIA9: {
+    label: 'business role template catalog assignment',
+    operation: 'ReadRoleTemplateCatalogAssignmentDefinition',
+    family: 'iam-role-catalog-assignment',
+  },
 } as const;
 
-export const LOCAL_IAM_CREATE_TYPES = ['SIA1', 'SIA6', 'SIA7'] as const;
+export const LOCAL_IAM_CREATE_TYPES = ['SIA1', 'SIA6', 'SIA7', 'SIA8', 'SIA9'] as const;
 export type LocalIamCreateType = (typeof LOCAL_IAM_CREATE_TYPES)[number];
 
 export function isLocalIamCreateType(type: string): type is LocalIamCreateType {
