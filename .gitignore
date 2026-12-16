@@ -17,8 +17,9 @@ INFRASTRUCTURE.md
 MEMORY.md
 CONVERSATION_CONTEXT.md
 
-# MCP config (contains credentials)
+# MCP config (contains credentials — except the committed plugin manifest `.mcp.json`)
 .mcp*.json
+!/.mcp.json
 ./claude/abap-adt-api-lib/
 
 # Binaries
@@ -115,6 +116,8 @@ dist-sea/
 node_modules/
 *.tsbuildinfo
 .vitest/
+.plugin-build-stamp
+.plugin-build.lock
 
 # MCPB bundle build artifacts (produced by the release CI / local `mcpb pack`; never committed)
 *.mcpb

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "abap-rap-mcp": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/abap-rap-mcp-plugin.mjs"
+      ]
+    }
+  }
+}

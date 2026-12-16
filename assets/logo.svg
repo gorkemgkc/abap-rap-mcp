@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="28" y1="28" x2="228" y2="228" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A6ED1"/>
+      <stop offset="100%" stop-color="#084298"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="64" y1="72" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4DB1FF"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <!-- 11% baked-in outer transparent margin for square plugin cards on dark & light themes -->
+  <rect x="28" y="28" width="200" height="200" rx="44" fill="url(#bg)" stroke="#7CC4FF" stroke-width="4"/>
+  <!-- Cloud + RAP Hexagon / Node Motif -->
+  <path d="M90 118C77.85 118 68 108.15 68 96C68 84.52 76.79 75.1 88.01 74.09C93.26 61.12 105.98 52 120.8 52C139.29 52 154.47 66.22 156.05 84.31C166.25 85.79 174 94.55 174 105.14C174 116.66 164.66 126 153.14 126H90V118Z" fill="#FFFFFF" fill-opacity="0.95"/>
+  <!-- RAP / MCP Connected Layers -->
+  <path d="M78 152L128 134L178 152L128 170L78 152Z" stroke="url(#accent)" stroke-width="8" stroke-linejoin="round" fill="#0D47A1"/>
+  <path d="M78 176L128 194L178 176" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="128" cy="96" r="10" fill="#0A6ED1"/>
+</svg>

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.schema.json",
+  "name": "abap-rap-mcp",
+  "description": "SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin marketplace",
+  "owner": {
+    "name": "Görkem Gökçe",
+    "url": "https://github.com/gorkemgkc"
+  },
+  "plugins": [
+    {
+      "name": "abap-rap-mcp",
+      "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin: 12 MCP tools, 22 SAP/RAP skills, multi-system hot-reload, and browser SSO.",
+      "version": "1.11.0",
+      "source": "."
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "name": "abap-rap-mcp",
+  "version": "1.11.0",
+  "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin: 12 MCP tools, 22 SAP/RAP skills, multi-system hot-reload, and browser SSO.",
+  "author": {
+    "name": "Görkem Gökçe",
+    "url": "https://github.com/gorkemgkc"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "ABAP Cloud & RAP (SAP ADT)",
+    "shortDescription": "SAP S/4HANA Cloud & RAP development via ADT.",
+    "longDescription": "12 multi-system MCP tools and 22 SAP/ABAP/RAP skills covering CDS, RAP BOs, service & maintenance generators (SMBC), Adobe Forms (SFPF), Launchpad Space/Page/IAM (UIST, UIPG, UIAD, SIA1/6/7/8/9, SIAD), ATC Clean Core checks, ABAP Unit, SQL data preview, and transports.",
+    "developerName": "Görkem Gökçe",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write",
+      "Search"
+    ],
+    "defaultPrompt": [
+      "List my configured SAP systems and package permissions via SAPManage.",
+      "Generate a RAP OData V4 UI service or SMBC maintenance object from a DDIC table.",
+      "Run Clean Core ATC and ABAP Unit checks on my custom RAP package."
+    ]
+  },
+  "mcpServers": {
+    "abap-rap-mcp": {
+      "command": "node",
+      "args": [
+        "./bin/abap-rap-mcp-plugin.mjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "SAP_SYSTEMS_FILE",
+        "SAP_AUTO_SSO",
+        "SAP_URL",
+        "SAP_CLIENT",
+        "SAP_USER",
+        "SAP_PASSWORD"
+      ]
+    }
+  }
+}

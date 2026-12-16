@@ -1,0 +1,23 @@
+{
+  "name": "abap-rap-mcp",
+  "displayName": "ABAP Cloud & RAP (SAP ADT)",
+  "version": "1.11.0",
+  "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin: 12 MCP tools, 22 SAP/RAP skills, multi-system hot-reload, and browser SSO.",
+  "author": {
+    "name": "Görkem Gökçe",
+    "url": "https://github.com/gorkemgkc"
+  },
+  "homepage": "https://github.com/gorkemgkc/abap-rap-mcp#readme",
+  "repository": "https://github.com/gorkemgkc/abap-rap-mcp",
+  "license": "MIT",
+  "keywords": [
+    "sap",
+    "abap",
+    "abap-cloud",
+    "rap",
+    "s4hana",
+    "fiori",
+    "adt",
+    "mcp"
+  ]
+}

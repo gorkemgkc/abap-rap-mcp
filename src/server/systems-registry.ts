@@ -326,12 +326,8 @@ export class SystemsRegistry {
       });
     }
 
-    if (nextConfigs.size === 0) {
-      throw new Error(`SAP_SYSTEMS_FILE '${this.filePath}' must configure at least one SAP system.`);
-    }
-
     const rawDefault = typeof doc.defaultSystem === 'string' ? doc.defaultSystem.trim().toLowerCase() : '';
-    if (rawDefault && !nextConfigs.has(rawDefault)) {
+    if (rawDefault && nextConfigs.size > 0 && !nextConfigs.has(rawDefault)) {
       throw new Error(
         `defaultSystem '${doc.defaultSystem}' in SAP_SYSTEMS_FILE does not match any configured system (${[...nextConfigs.keys()].join(', ')}).`,
       );
@@ -409,7 +405,19 @@ export class SystemsRegistry {
   /** Build union ServerConfig for tools/list schema generation so tools available on any system are exposed. */
   buildToolSurfaceConfig(): ServerConfig {
     const entries = this.listEntries();
-    const allBtp = entries.length > 0 && entries.every((e) => e.config.systemType === 'btp');
+    if (entries.length === 0) {
+      return {
+        ...this.baseConfig,
+        systemType: 'auto',
+        allowWrites: true,
+        allowDataPreview: true,
+        allowFreeSQL: true,
+        allowTransportWrites: true,
+        allowGitWrites: true,
+        denyActions: [],
+      };
+    }
+    const allBtp = entries.every((e) => e.config.systemType === 'btp');
     return {
       ...this.baseConfig,
       systemType: allBtp ? 'btp' : 'auto',
@@ -506,6 +514,9 @@ export class SystemsRegistry {
   }
 
   private formatAvailableSystemsHint(): string {
+    if (this.entries.size === 0) {
+      return `none yet — add a system to ${this.filePath} (hot-reloads automatically)`;
+    }
     return [...this.entries.values()].map((e) => `${e.id} (${e.label})`).join(', ');
   }
 
@@ -622,6 +633,17 @@ export class SystemsRegistry {
         handled: true,
         result: {
           ...errorResult(`"system" must be a string alias. Configured systems: ${this.formatAvailableSystemsHint()}.`),
+        },
+      };
+    }
+
+    if (this.entries.size === 0) {
+      return {
+        handled: true,
+        result: {
+          ...errorResult(
+            `No SAP systems are configured yet in "${this.filePath}". Add an entry under "systems" (e.g. {"systems":{"dev":{"label":"S/4HANA Cloud Dev","url":"https://my123456.s4hana.cloud.sap","client":"080","systemType":"btp","allowWrites":true,"allowedPackages":["$TMP"]}}}) — changes hot-reload automatically without restarting the MCP server.`,
+          ),
         },
       };
     }

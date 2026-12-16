@@ -314,4 +314,55 @@ describe('SystemsRegistry — multi-system routing & hot-reload', () => {
 
     registry.close();
   });
+
+  it('starts cleanly with zero configured systems (plugin zero-config boot) and hot-reloads the first system', async () => {
+    writeSystemsDoc({
+      defaults: { allowWrites: true },
+      systems: {},
+    });
+
+    const registry = new SystemsRegistry(
+      systemsFile,
+      { ...DEFAULT_CONFIG },
+      {
+        buildAdtConfig: (cfg) => buildAdtConfig(cfg),
+        probeClientFeatures: vi.fn().mockResolvedValue(undefined),
+      },
+    );
+
+    expect(registry.listEntries()).toHaveLength(0);
+    expect(registry.buildToolSurfaceConfig().allowWrites).toBe(true);
+
+    const emptyCall = await registry.prepareToolCall('SAPRead', { type: 'CLAS', name: 'ZCL_TEST' });
+    expect(emptyCall.handled).toBe(true);
+    if (emptyCall.handled) {
+      expect(emptyCall.result.isError).toBe(true);
+      expect(emptyCall.result.content[0]?.text).toContain('No SAP systems are configured yet');
+    }
+
+    // Hot-add the first system without restarting
+    writeSystemsDoc(
+      {
+        defaults: { allowWrites: true },
+        systems: {
+          dev: {
+            label: 'First Cloud Dev',
+            url: 'https://first.example.sap',
+            client: '080',
+            allowedPackages: ['ZFIRST'],
+          },
+        },
+      },
+      5,
+    );
+
+    const afterAdd = await registry.prepareToolCall('SAPRead', { type: 'CLAS', name: 'ZCL_TEST' });
+    expect(afterAdd.handled).toBe(false);
+    if (!afterAdd.handled) {
+      expect(afterAdd.entry.id).toBe('dev');
+      expect(afterAdd.entry.client.safety.allowedPackages).toEqual(['ZFIRST']);
+    }
+
+    registry.close();
+  });
 });

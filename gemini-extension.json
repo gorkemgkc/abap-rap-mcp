@@ -1,0 +1,14 @@
+{
+  "name": "abap-rap-mcp",
+  "version": "1.11.0",
+  "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT extension with 12 MCP tools and 22 SAP/RAP skills.",
+  "contextFileName": "rules/AGENTS.md",
+  "mcpServers": {
+    "abap-rap-mcp": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/bin/abap-rap-mcp-plugin.mjs"
+      ]
+    }
+  }
+}

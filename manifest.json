@@ -1,0 +1,52 @@
+{
+  "manifest_version": "0.3",
+  "name": "abap-rap-mcp",
+  "display_name": "ABAP Cloud & RAP (SAP ADT)",
+  "version": "1.11.0",
+  "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT MCP Server with multi-system hot-reload and browser SSO.",
+  "author": {
+    "name": "Görkem Gökçe",
+    "url": "https://github.com/gorkemgkc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gorkemgkc/abap-rap-mcp"
+  },
+  "homepage": "https://github.com/gorkemgkc/abap-rap-mcp#readme",
+  "license": "MIT",
+  "icon": "assets/logo.svg",
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=22.19.0"
+    }
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "bin/abap-rap-mcp-plugin.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/bin/abap-rap-mcp-plugin.mjs"],
+      "env": {
+        "SAP_SYSTEMS_FILE": "${user_config.sap_systems_file}",
+        "SAP_AUTO_SSO": "${user_config.sap_auto_sso}"
+      }
+    }
+  },
+  "user_config": {
+    "sap_systems_file": {
+      "type": "string",
+      "title": "SAP Systems JSON Path (Optional)",
+      "description": "Leave empty to use ~/.abap-rap-mcp/systems.json with automatic hot-reload.",
+      "required": false,
+      "default": ""
+    },
+    "sap_auto_sso": {
+      "type": "boolean",
+      "title": "Automatic Browser SSO Login",
+      "description": "Automatically open a foreground browser SSO window when SAP cookies are missing or expired.",
+      "required": false,
+      "default": true
+    }
+  }
+}

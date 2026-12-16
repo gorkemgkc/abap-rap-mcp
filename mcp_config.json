@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "abap-rap-mcp": {
+      "command": "node",
+      "args": [
+        "--input-type=module",
+        "-e",
+        "import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { pathToFileURL } from 'node:url'; const rel = 'bin/abap-rap-mcp-plugin.mjs'; const candidates = [path.resolve(rel), path.resolve('.agents/plugins/abap-rap-mcp', rel), path.resolve('.agent/plugins/abap-rap-mcp', rel), path.join(os.homedir(), '.gemini/config/plugins/abap-rap-mcp', rel)]; const entry = candidates.find((p) => fs.existsSync(p)); if (!entry) { console.error('[abap-rap-mcp] Entrypoint not found in:', candidates); process.exit(1); } await import(pathToFileURL(entry).href);"
+      ]
+    }
+  }
+}

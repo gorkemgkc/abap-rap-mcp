@@ -1,0 +1,16 @@
+{
+  "name": "abap-rap-mcp",
+  "owner": {
+    "name": "Görkem Gökçe"
+  },
+  "metadata": {
+    "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT MCP plugin and skills."
+  },
+  "plugins": [
+    {
+      "name": "abap-rap-mcp",
+      "source": "./",
+      "description": "12 SAP ADT MCP tools and 22 ABAP Cloud & RAP skills with multi-system hot-reload and browser SSO."
+    }
+  ]
+}

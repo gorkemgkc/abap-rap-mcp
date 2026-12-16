@@ -10,7 +10,7 @@ Built upon the enterprise-grade foundation of [arc-mcp/arc-1](https://github.com
 
 - **End-to-End RAP & DDIC Authoring** — Create, read, update, and activate Tables (`TABL`), Data Elements (`DTEL`), Domains (`DOMA`), CDS View Entities (`DDLS`), Access Controls (`DCLS`), Metadata Extensions (`DDLX`), Behavior Definitions (`BDEF`), Behavior Pools (`CLAS` with method-level surgery), Service Definitions (`SRVD`), and Service Bindings (`SRVB` + OData V2/V4 publish/unpublish).
 - **Zero-Dependency UI5 / Fiori Deployment (`BSP_DEPLOY`)** — Packages a local `dist/` or `webapp/` directory into an in-memory PKZIP archive and deploys directly to `/sap/opu/odata/UI5/ABAP_REPOSITORY_SRV` (`create`, `update`, `delete`, and `testMode`).
-- **S/4HANA Public Cloud IAM (`SIA1`, `SIA6`, `SIA7` + Publish Locally)** — Create and update IAM Apps (`SIA6` `EXT`/`MBC`, bind OData Service Bindings or `ui5AppId`), Business Catalogs (`SIA1`), and Catalog App Assignments (`SIA7`) in transportable customer packages (`Z*`, `/NS/*`), with one-step local publishing.
+- **S/4HANA Public Cloud IAM & Launchpad (`SIA1`, `SIA6`, `SIA7`, `SIA8`, `SIA9`, `SIAD`, `UIST`, `UIPG`, `UIAD`)** — Full end-to-end Fiori Launchpad & IAM authoring: IAM Apps (`SIA6` `EXT`/`MBC`), Business Catalogs (`SIA1`), Catalog–App Assignments (`SIA7`), Business Role Templates (`SIA8`), Role–Catalog Assignments (`SIA9`), Role–Space Assignments (`SIAD`), Launchpad Space Templates (`UIST`), Launchpad Page Templates (`UIPG`), and App Descriptor Items (`UIAD`), with one-step local publishing.
 - **Cloud Communication & HTTP Integration (`SCO1`, `SCO2`, `SCO3`, `HTTP`)** — Full CRUD for Communication Scenarios (`SCO1` + local `$publish`), Inbound Services (`SCO2`), Outbound Services (`SCO3`), and `IF_HTTP_SERVICE_EXTENSION` Inbound HTTP Services (`HTTP` + `/publish`).
 - **ABAP Cloud Form Objects (`SFPF` / `SFPF/5F`)** — Create and update cloud Adobe Form Objects, bind RAP Service Definitions (`SRVD`) via `generalInformation.dataprovider`, upload/download `.xdp` layouts, and download `.xsd` data schemas for Adobe LiveCycle Designer.
 - **Number Ranges (`NROB`) & Table Maintenance Generator (`smbc`)** — Read/write AFF Number Range Objects (`NROB/NRO`) and generate Custom Business Configuration (`SMBC`) stacks alongside `ui-service` and `webapi-service` RAP generators.
@@ -28,7 +28,56 @@ Built upon the enterprise-grade foundation of [arc-mcp/arc-1](https://github.com
 
 ---
 
-## Quick Start
+## Install as a Plugin (Antigravity, Claude, ChatGPT / Codex, Gemini CLI, Cursor)
+
+`abap-rap-mcp` ships native plugin manifests so it installs as a single bundle (**12 MCP tools + 22 SAP/RAP skills + Clean Core rules**) across AI platforms. On first launch, `bin/abap-rap-mcp-plugin.mjs` automatically builds `dist/` if needed and initializes `~/.abap-rap-mcp/systems.json` with hot-reload and automatic browser SSO (`SAP_AUTO_SSO=true`).
+
+### 1. Google Antigravity
+```bash
+git clone https://github.com/gorkemgkc/abap-rap-mcp.git
+cd abap-rap-mcp
+npm run install:plugin
+```
+Installs the complete bundle (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `assets/logo.svg`, and all 22 `skills/`) into `~/.gemini/config/plugins/abap-rap-mcp`. Manage or toggle it anytime in **Customizations > Plugins**.
+
+### 2. Claude Code & Claude Desktop
+- **Claude Code (GitHub Marketplace — 2 commands):**
+  ```text
+  /plugin marketplace add gorkemgkc/abap-rap-mcp
+  /plugin install abap-rap-mcp@abap-rap-mcp
+  ```
+- **Claude Desktop (`.mcpb` Desktop Extension):**
+  ```bash
+  npx @anthropic-ai/mcpb pack
+  ```
+  Drag and drop the generated `.mcpb` bundle into **Claude Desktop → Settings → Extensions**.
+
+### 3. OpenAI ChatGPT & Codex
+- **Codex CLI / ChatGPT Desktop Plugin (`.codex-plugin/plugin.json`):**
+  ```bash
+  codex plugin marketplace add gorkemgkc/abap-rap-mcp
+  codex plugin add abap-rap-mcp@abap-rap-mcp
+  ```
+  *(You can also ZIP the repository and upload it directly in the OpenAI / ChatGPT Plugins developer dashboard.)*
+- **ChatGPT Web / Team / Enterprise Connector (Streamable HTTP MCP):**
+  Start the server in Streamable HTTP mode (`/mcp` endpoint) and connect it via an HTTPS tunnel or BTP Cloud Foundry route in **ChatGPT → Settings → Connectors → Create**:
+  ```bash
+  npm run start:http
+  ```
+
+### 4. Gemini CLI & Cursor
+- **Gemini CLI:**
+  ```bash
+  gemini extensions install https://github.com/gorkemgkc/abap-rap-mcp
+  ```
+- **Cursor:** Recognizes `.cursor-plugin/plugin.json` and `.agents/plugins/marketplace.json` automatically.
+
+### Zero-Restart System Setup After Plugin Install
+Once installed in any AI host, simply add your SAP systems to `~/.abap-rap-mcp/systems.json` (or ask the AI assistant in chat to add them for you). Changes hot-reload automatically on the next tool call without restarting the IDE/app, and browser SSO opens automatically on first connection.
+
+---
+
+## Manual MCP Server Quick Start
 
 ### 1. Build Locally
 
