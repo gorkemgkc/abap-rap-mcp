@@ -11,7 +11,7 @@ describe('SAPActivate type admission', () => {
     mockFetch.mockImplementation(() => Promise.resolve(mockResponse(200, '', { 'x-csrf-token': 'T' })));
   });
 
-  it.each(['XSLT', 'XSLT/VT', 'SHLP/DH', 'SIA1', 'SIA6', 'SIA7', 'SIA8', 'SIA9'])(
+  it.each(['XSLT', 'XSLT/VT', 'SHLP/DH', 'SIA1', 'SIA2', 'SIA5', 'SIA6', 'SIA7', 'SIA8', 'SIA9', 'SUSO', 'AUTH'])(
     'refuses single activation of %s before ADT I/O',
     async (type) => {
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPActivate', { type, name: 'ZTEST' });
@@ -22,7 +22,7 @@ describe('SAPActivate type admission', () => {
     },
   );
 
-  it.each(['XSLT', 'XSLT/VT', 'SHLP/DH', 'SIA1', 'SIA6', 'SIA7', 'SIA8', 'SIA9'])(
+  it.each(['XSLT', 'XSLT/VT', 'SHLP/DH', 'SIA1', 'SIA2', 'SIA5', 'SIA6', 'SIA7', 'SIA8', 'SIA9', 'SUSO', 'AUTH'])(
     'refuses a batch containing %s before discovery or lookup',
     async (type) => {
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPActivate', {
@@ -65,5 +65,20 @@ describe('SAPActivate type admission', () => {
       ([url, request]) => String(url).includes('/activation?') && request?.method === 'POST',
     );
     expect(String(activation?.[1]?.body)).toContain('/sap/bc/adt/programs/programs/ZREPORT');
+  });
+
+  it('publishes SIA1 and SIA2 locally via action="publish_iam"', async () => {
+    const result = await handleToolCall(
+      createClient(),
+      { ...DEFAULT_CONFIG, allowWrites: true },
+      'SAPActivate',
+      { action: 'publish_iam', type: 'SIA1', name: 'ZBC_TEST' },
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]?.text).toContain('Successfully published SIA1 ZBC_TEST locally.');
+    const publishCall = mockFetch.mock.calls.find(
+      ([url, request]) => String(url).includes('/sia1/$publish?businessCatalogID=ZBC_TEST') && request?.method === 'POST',
+    );
+    expect(publishCall).toBeDefined();
   });
 });

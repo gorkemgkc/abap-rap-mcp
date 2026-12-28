@@ -12,6 +12,8 @@ import {
   unpublishServiceBinding,
 } from '../adt/devtools.js';
 import { AdtError, AdtSafetyError } from '../adt/errors.js';
+import { iamObjectUrl, publishCloudIamObject } from '../adt/iam-cloud.js';
+import { isPublishableIamType } from '../adt/iam-definition-type.js';
 import {
   ensureServerDrivenSupport,
   getServerDrivenObject,
@@ -140,6 +142,25 @@ export async function handleSAPActivate(
       // If readback fails, fall back to odatav2 (legacy default)
     }
     return 'odatav2';
+  }
+
+  // Publish Cloud IAM object locally (SIA1 Business Catalog, SIA2 Restriction Type, SIA6 IAM App, SIA8 Business Role Template)
+  if (action === 'publish_iam') {
+    const iamType = normalizeObjectType(String(args.type ?? ''));
+    if (!name || !isPublishableIamType(iamType)) {
+      return errorResult(
+        'publish_iam requires "name" and "type" in ["SIA1", "SIA2", "SIA6", "SIA8"] (Business Catalog, Restriction Type, IAM App, or Business Role Template).',
+      );
+    }
+    await enforceAllowedPackageForObjectUrl(
+      client,
+      iamObjectUrl(iamType, name),
+      `Local publish of ${iamType} '${name}'`,
+      'application/vnd.sap.adt.blues.v1+xml',
+    );
+    await publishCloudIamObject(client.http, client.safety, iamType, name);
+    cachingLayer?.invalidate(iamType, name, 'all');
+    return textResult(`Successfully published ${iamType} ${name.toUpperCase()} locally.`);
   }
 
   // Publish service binding

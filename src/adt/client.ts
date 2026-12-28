@@ -33,7 +33,7 @@ import { readObjectPackage } from './object-package.js';
 import { getDirectPackageContents } from './package-browser.js';
 import { requirePackageFilteredSearch } from './package-contents.js';
 import { AdtPackageHierarchyResolver, fetchSuperPackage, type PackageHierarchyResolver } from './package-hierarchy.js';
-import { canonicalRevisionSourcePath } from './path-safety.js';
+import { canonicalRevisionSourcePath, encodeObjectNameSegment } from './path-safety.js';
 import { readRepositoryObjectUri } from './repository-object-uri.js';
 import { clampUrlLimit } from './result-limits.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
@@ -848,7 +848,7 @@ export class AdtClient {
   /** Get authorization field metadata (role, check table, domain, org-level flags) */
   async getAuthorizationField(name: string): Promise<AuthorizationFieldInfo> {
     checkOperation(this.safety, OperationType.Read, 'GetAuthorizationField');
-    const resp = await this.http.get(`/sap/bc/adt/aps/iam/auth/${encodeURIComponent(name)}`, {
+    const resp = await this.http.get(`/sap/bc/adt/aps/iam/auth/${encodeObjectNameSegment(name.toLowerCase())}`, {
       Accept: 'application/vnd.sap.adt.blues.v1+xml',
     });
     return parseAuthorizationField(resp.body);

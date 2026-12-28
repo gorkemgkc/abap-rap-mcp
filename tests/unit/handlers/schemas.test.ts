@@ -362,6 +362,20 @@ describe('SAPReadSchema', () => {
     ).toBe(true);
   });
 
+  it('accepts AUTH_FIELD as a friendly read/write alias for AUTH', () => {
+    expect(SAPReadSchema.safeParse({ type: 'AUTH_FIELD', name: 'BUKRS' }).success).toBe(true);
+    expect(SAPReadSchemaBtp.safeParse({ type: 'AUTH_FIELD', name: 'ZAUTH_FLD' }).success).toBe(true);
+    expect(
+      SAPWriteSchemaBtp.safeParse({
+        action: 'create',
+        type: 'AUTH_FIELD',
+        name: 'ZAUTH_FLD',
+        package: 'ZPKG',
+        source: '{"dataElement":"ZDE_KEY"}',
+      }).success,
+    ).toBe(true);
+  });
+
   it('write enum has MSAG (canonical) — read/write symmetry guard', () => {
     // Anti-cargo-cult guard from docs/plans/completed/2026-05-08-audit-symmetry-and-ftg2-rename.md:
     // every type that supports both verbs in ADT MUST be in both enums under the
@@ -497,10 +511,13 @@ describe('SAPReadSchemaBtp', () => {
     expect(SAPReadSchemaBtp.safeParse({ type: 'VIEW' }).success).toBe(false);
     expect(SAPReadSchemaBtp.safeParse({ type: 'TEXT_ELEMENTS' }).success).toBe(false);
     expect(SAPReadSchemaBtp.safeParse({ type: 'VARIANTS' }).success).toBe(false);
-    expect(SAPReadSchemaBtp.safeParse({ type: 'AUTH' }).success).toBe(false);
     expect(SAPReadSchemaBtp.safeParse({ type: 'FTG2' }).success).toBe(false);
-    // ENHO (BAdI implementations) is a BTP type too.
+    // ENHO (BAdI implementations) and IAM authorization objects (AUTH/SUSO/SIA2/SIA5) are BTP types too.
     expect(SAPReadSchemaBtp.safeParse({ type: 'ENHO', name: 'ZMY_ENH' }).success).toBe(true);
+    expect(SAPReadSchemaBtp.safeParse({ type: 'AUTH', name: 'BUKRS' }).success).toBe(true);
+    expect(SAPReadSchemaBtp.safeParse({ type: 'SUSO', name: 'ZAO_TEST' }).success).toBe(true);
+    expect(SAPReadSchemaBtp.safeParse({ type: 'SIA5', name: 'ZRF_TEST' }).success).toBe(true);
+    expect(SAPReadSchemaBtp.safeParse({ type: 'SIA2', name: 'ZRT_TEST' }).success).toBe(true);
   });
 
   it('rejects expand_includes — the field is on-prem only', () => {

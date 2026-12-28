@@ -79,6 +79,49 @@ describe('S/4HANA Cloud & RAP extension pack', () => {
     expect(assignDef.roleTemplateId).toBe('Z_BR_TEST');
     expect(assignDef.catalogId).toBe('Z_BC_TEST');
     expect(needsCloudIamFollowUpUpdate('SIA9', assignDef)).toBe(false);
+
+    expect(iamObjectUrl('AUTH', 'ZAF_KEY')).toBe('/sap/bc/adt/aps/iam/auth/zaf_key');
+    const authDef = parseCloudIamSource('AUTH', JSON.stringify({ dataElement: 'zde_key', checkTable: 'ztbl_key' }));
+    expect(authDef.dataElement).toBe('ZDE_KEY');
+    expect(authDef.checkTable).toBe('ZTBL_KEY');
+    expect(needsCloudIamFollowUpUpdate('AUTH', authDef)).toBe(true);
+    expect(needsCloudIamFollowUpUpdate('AUTH', parseCloudIamSource('AUTH', JSON.stringify({ dataElement: 'zde_key' })))).toBe(false);
+
+    expect(iamObjectUrl('SUSO', 'ZAO_KEY')).toBe('/sap/bc/adt/aps/iam/suso/zao_key');
+    const susoDef = parseCloudIamSource(
+      'SUSO',
+      JSON.stringify({ fields: ['actvt', 'zaf_key'], activities: ['01', '02', '03'] }),
+    );
+    expect(susoDef.authFields).toEqual([
+      { name: 'ACTVT', activityField: true },
+      { name: 'ZAF_KEY', activityField: false },
+    ]);
+    expect(susoDef.activities).toEqual([
+      { code: '01', accessCategory: 'W' },
+      { code: '02', accessCategory: 'W' },
+      { code: '03', accessCategory: 'R' },
+    ]);
+    expect(needsCloudIamFollowUpUpdate('SUSO', susoDef)).toBe(true);
+
+    expect(iamObjectUrl('SIA5', 'ZRF_KEY')).toBe('/sap/bc/adt/aps/cloud/iam/sia5/zrf_key');
+    const sia5Def = parseCloudIamSource('SIA5', JSON.stringify({ authField: 'zaf_key', isRangeSupported: true }));
+    expect(sia5Def.authField).toBe('ZAF_KEY');
+    expect(sia5Def.isRangeSupported).toBe(true);
+    expect(needsCloudIamFollowUpUpdate('SIA5', sia5Def)).toBe(true);
+
+    expect(iamObjectUrl('SIA2', 'ZRT_KEY')).toBe('/sap/bc/adt/aps/cloud/iam/sia2/zrt_key');
+    const sia2Def = parseCloudIamSource(
+      'SIA2',
+      JSON.stringify({ restrictionFields: ['zrf_key'], authObjects: ['zao_key'], publish: true }),
+    );
+    expect(sia2Def.restrictionFields).toEqual([{ fieldName: 'ZRF_KEY', sortOrder: '00' }]);
+    expect(sia2Def.authObjects).toEqual(['ZAO_KEY']);
+    expect(sia2Def.publish).toBe(true);
+    expect(needsCloudIamFollowUpUpdate('SIA2', sia2Def)).toBe(true);
+
+    const sia1Def = parseCloudIamSource('SIA1', JSON.stringify({ restrictions: ['zrt_key'], publish: true }));
+    expect(sia1Def.restrictions).toEqual([{ id: 'ZRT_KEY', readAccess: true, writeAccess: true, f4Access: false }]);
+    expect(needsCloudIamFollowUpUpdate('SIA1', sia1Def)).toBe(true);
   });
 
   it('supports SCO2 Inbound Service XML build, parse, and patch', () => {

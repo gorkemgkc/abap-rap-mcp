@@ -32,6 +32,7 @@ import { isLocalIamCreateType, LOCAL_IAM_CREATE_TYPES } from '../adt/iam-definit
 import { isServerDrivenObjectType, SDO_TYPES } from '../adt/server-driven.js';
 import type { ResolvedFeatures } from '../adt/types.js';
 import type { ServerConfig } from '../server/types.js';
+import { normalizeObjectType } from './object-types.js';
 
 /**
  * Pull the on-prem (all rows) + BTP (btp:true rows) type arrays out of an `as const` type table.
@@ -93,10 +94,13 @@ const SAPREAD_TYPE_TABLE = [
   { type: 'DTEL', btp: true },
   { type: 'SHLP', btp: false },
   { type: 'SIA1', btp: true },
+  { type: 'SIA2', btp: true },
+  { type: 'SIA5', btp: true },
   { type: 'SIA6', btp: true },
   { type: 'SIA7', btp: true },
   { type: 'SIA8', btp: true },
   { type: 'SIA9', btp: true },
+  { type: 'SUSO', btp: true },
   { type: 'ENHS', btp: true },
   { type: 'TRAN', btp: true }, // BTP admits only the explicit native definition selector.
   { type: 'TYPE', btp: true },
@@ -121,7 +125,9 @@ const SAPREAD_TYPE_TABLE = [
   { type: 'API_STATE', btp: true },
   { type: 'INACTIVE_OBJECTS', btp: true },
   { type: 'SYNTAX', btp: true },
-  { type: 'AUTH', btp: false },
+  { type: 'AUTH', btp: true },
+  // Friendly alias for IAM Authorization Fields; normalized to canonical AUTH at dispatch.
+  { type: 'AUTH_FIELD', btp: true },
   // FTG2 is an ARC-1-private invented identifier (see docs/research/abap-types/types/ftg2.md).
   // FEATURE_TOGGLE is the new canonical name; FTG2 stays as deprecated alias for one minor.
   { type: 'FEATURE_TOGGLE', btp: false },
@@ -152,6 +158,8 @@ export const ATC_BATCH_TYPES_BTP = ATC_BATCH_TYPES.filter((type) =>
 
 const SAPWRITE_TYPE_TABLE = [
   ...LOCAL_IAM_CREATE_TYPES.map((type) => ({ type, btp: true })),
+  // Friendly alias for IAM Authorization Fields; normalized to canonical AUTH at dispatch.
+  { type: 'AUTH_FIELD', btp: true },
   { type: 'PROG', btp: false },
   { type: 'CLAS', btp: true },
   { type: 'INTF', btp: true },
@@ -201,7 +209,7 @@ export const SAPWRITE_BATCH_TYPES = deriveTypeArrays(
   SAPWRITE_TYPE_TABLE.filter(
     ({ type }) =>
       !['TABL/DTT', 'SOD1', 'SOD2', 'SCO1', 'SCO2', 'SCO3', 'HTTP', 'BSP_DEPLOY'].includes(type) &&
-      !isLocalIamCreateType(type) &&
+      !isLocalIamCreateType(normalizeObjectType(type)) &&
       !isServerDrivenObjectType(type),
   ),
 );

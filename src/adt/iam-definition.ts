@@ -9,7 +9,8 @@ import { RequestAttemptBudget } from './request-attempt-budget.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { normalizeDiscoveryPath, parseXml } from './xml-parser.js';
 
-const CATEGORY_SCHEME = 'http://www.sap.com/aps/cloud/iam';
+const CLOUD_CATEGORY_SCHEME = 'http://www.sap.com/aps/cloud/iam';
+const CORE_IAM_CATEGORY_SCHEME = 'http://www.sap.com/aps/iam';
 const MIME = 'application/vnd.sap.adt.blues.v1+xml';
 const RESPONSE_LIMIT = 2 * 1024 * 1024;
 
@@ -24,6 +25,7 @@ type DiscoveryService = { workspace?: { collection?: DiscoveryCollection[] }[] }
 type IamDefinition = {
   '@_type'?: string;
   '@_name'?: string;
+  '@_description'?: string;
   packageRef?: { '@_name'?: string };
   content?: {
     appType?: string;
@@ -35,8 +37,40 @@ type IamDefinition = {
     scopeDependent?: string | boolean;
     templateCatalogAssignmentID?: string;
     businessRoleTemplateID?: string;
+    // SIA5
+    fieldName?: string;
+    pfcgFieldName?: string;
+    isRangeSupported?: string | boolean;
+    f4BadiClass?: string;
+    rfBadiClass?: string;
+    // SIA2
+    id?: string;
+    aggregationCategory?: string | number;
+    publishStatus?: string;
+    restrictionFields?: { restrictionField?: unknown };
+    authObjectExtensions?: { authObjectExtension?: unknown };
+    // SUSO
+    objectClassName?: string;
+    criticality?: string;
+    privileged?: string;
+    ownContext?: string;
+    authFields?: { authField?: unknown };
+    activities?: { activity?: unknown };
+    sia2References?: { sia2references?: unknown };
   };
 };
+
+function asNodeList(value: unknown): Record<string, unknown>[] {
+  if (!value) return [];
+  const items = Array.isArray(value) ? value : [value];
+  return items.filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null);
+}
+
+function boolOrNull(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string' && value !== '') return value.toLowerCase() === 'true';
+  return null;
+}
 
 export function parseIamResponseXml(body: string, subject: string): Record<string, unknown> {
   if (/<!DOCTYPE|<!ENTITY/i.test(body) || XMLValidator.validate(body) !== true) {
@@ -61,7 +95,9 @@ export async function readIamDefinition(
   checkOperation(safety, OperationType.Read, operation);
   if (!isIamDefinitionName(name)) throw new AdtError(`${type} requires an exact ${label} name.`);
   const term = type.toLowerCase();
-  const collectionPath = `/sap/bc/adt/aps/cloud/iam/${term}`;
+  const isCoreIam = type === 'SUSO';
+  const collectionPath = isCoreIam ? `/sap/bc/adt/aps/iam/${term}` : `/sap/bc/adt/aps/cloud/iam/${term}`;
+  const expectedScheme = isCoreIam ? CORE_IAM_CATEGORY_SCHEME : CLOUD_CATEGORY_SCHEME;
   const request = {
     signal: getCurrentContext()?.signal,
     deadline: Date.now() + 15_000,
@@ -82,7 +118,7 @@ export async function readIamDefinition(
     .filter((collection) => {
       if (normalizeDiscoveryPath(collection['@_href'] ?? '') !== collectionPath) return false;
       const categories = Array.isArray(collection.category) ? collection.category : [collection.category];
-      return categories.some((category) => category?.['@_term'] === term && category['@_scheme'] === CATEGORY_SCHEME);
+      return categories.some((category) => category?.['@_term'] === term && category['@_scheme'] === expectedScheme);
     });
   if (!available.length) throw new AdtError(`${type} is unavailable: SAP does not advertise the ${label} collection.`);
   if (
@@ -106,7 +142,9 @@ export async function readIamDefinition(
     throw new AdtError(`Unexpected media type for the ${type} definition.`);
   }
   const object = parseIamResponseXml(response.body, `the ${type} definition`)[term] as IamDefinition | undefined;
-  if (object?.['@_type'] !== type || stringOrNull(object['@_name'])?.toUpperCase() !== name.toUpperCase()) {
+  const actualType = object?.['@_type'] ?? '';
+  const typeMatches = type === 'SUSO' ? actualType === 'SUSO' || actualType === 'SUSO/B' : actualType === type;
+  if (!object || !typeMatches || stringOrNull(object['@_name'])?.toUpperCase() !== name.toUpperCase()) {
     throw new AdtError(`${type} definition identity does not match the requested name and type.`);
   }
 
@@ -143,20 +181,81 @@ export async function readIamDefinition(
     };
   }
   if (type === 'SIA8') {
-    const scopeRaw = object.content?.scopeDependent;
-    const scopeDependent =
-      typeof scopeRaw === 'boolean'
-        ? scopeRaw
-        : typeof scopeRaw === 'string' && scopeRaw !== ''
-          ? scopeRaw.toLowerCase() === 'true'
-          : null;
     return {
       type,
-      name: object['@_name'],
-      package: stringOrNull(object.packageRef?.['@_name']),
-      brtId: stringOrNull(object.content?.brtID),
-      fioriSpaceId: stringOrNull(object.content?.fioriSpaceID),
-      scopeDependent,
+      name: object!['@_name'],
+      package: stringOrNull(object!.packageRef?.['@_name']),
+      brtId: stringOrNull(object!.content?.brtID),
+      fioriSpaceId: stringOrNull(object!.content?.fioriSpaceID),
+      scopeDependent: boolOrNull(object!.content?.scopeDependent),
+      definition: response.body,
+    };
+  }
+  if (type === 'SIA5') {
+    return {
+      type,
+      name: object!['@_name'],
+      description: stringOrNull(object!['@_description']),
+      package: stringOrNull(object!.packageRef?.['@_name']),
+      fieldName: stringOrNull(object!.content?.fieldName),
+      authField: stringOrNull(object!.content?.pfcgFieldName),
+      isRangeSupported: boolOrNull(object!.content?.isRangeSupported),
+      f4BadiClass: stringOrNull(object!.content?.f4BadiClass),
+      rfBadiClass: stringOrNull(object!.content?.rfBadiClass),
+      definition: response.body,
+    };
+  }
+  if (type === 'SIA2') {
+    const restrictionFields = asNodeList(object!.content?.restrictionFields?.restrictionField).map((rf) => ({
+      fieldName: stringOrNull(rf.fieldName),
+      sortOrder: rf.sortOrder !== undefined ? String(rf.sortOrder) : null,
+      text: stringOrNull(rf.text),
+    }));
+    const authObjects = asNodeList(object!.content?.authObjectExtensions?.authObjectExtension).map((ao) => ({
+      authObject: stringOrNull(ao.authObject ?? ao.objectID),
+      objectText: stringOrNull(ao.objectText),
+    }));
+    return {
+      type,
+      name: object!['@_name'],
+      description: stringOrNull(object!['@_description']),
+      package: stringOrNull(object!.packageRef?.['@_name']),
+      restrictionTypeId: stringOrNull(object!.content?.id),
+      aggregationCategory:
+        object!.content?.aggregationCategory !== undefined ? String(object!.content.aggregationCategory) : null,
+      publishStatus: stringOrNull(object!.content?.publishStatus),
+      restrictionFields,
+      authObjects,
+      definition: response.body,
+    };
+  }
+  if (type === 'SUSO') {
+    const authFields = asNodeList(object!.content?.authFields?.authField).map((af) => ({
+      name: stringOrNull(af.name),
+      description: stringOrNull(af.description),
+      activityField: boolOrNull(af.activityField) ?? false,
+    }));
+    const activities = asNodeList(object!.content?.activities?.activity).map((act) => ({
+      code: act.code !== undefined ? String(act.code) : null,
+      text: stringOrNull(act.text),
+      accessCategory: stringOrNull(act.accessCategory),
+    }));
+    const restrictionTypes = asNodeList(object!.content?.sia2References?.sia2references).map((ref) => ({
+      code: stringOrNull(ref.code),
+      text: stringOrNull(ref.text),
+    }));
+    return {
+      type,
+      name: object!['@_name'],
+      description: stringOrNull(object!['@_description']),
+      package: stringOrNull(object!.packageRef?.['@_name']),
+      objectClassName: stringOrNull(object!.content?.objectClassName),
+      criticality: stringOrNull(object!.content?.criticality),
+      privileged: stringOrNull(object!.content?.privileged),
+      ownContext: stringOrNull(object!.content?.ownContext),
+      authFields,
+      activities,
+      restrictionTypes,
       definition: response.body,
     };
   }

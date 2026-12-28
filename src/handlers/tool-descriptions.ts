@@ -35,6 +35,7 @@ const SAPWRITE_BODY_ONPREM =
   'batch_create: preflight all objects, then create+activate in dependency order; failures report per-object persistence. scaffold_rap_handlers / generate_behavior_implementation: RAP handlers from the BDEF. ' +
   'Whole RAP OData service for an existing table: action="generate", dryRun=true first. ' +
   'Server-driven objects (discovery-gated): AFF JSON source (DTSC/DSFD/DTDC/DRTY: DDL); create/update/delete. APLO/UIAD save active; others need SAPActivate. SAJC/SAJT create require source.generalInformation.className/catalogName. ' +
+  'IAM JSON in source (saved active): AUTH/AUTH_FIELD {dataElement,checkTable?,searchHelp?}; SUSO {objectClass?,fields[],activities[]}; SIA5 {authField,isRangeSupported?}; SIA2 {restrictionFields[],authObjects[],publish?}; SIA1 {restrictions?,publish?}; SIA6 {appType,serviceBinding?,ui5AppId?,authorizations?,restrictions?,publish?}; SIA7 {catalogId,appId}; SIA8 {spaceId?,publish?}; SIA9 {roleTemplateId,catalogId}. Local publish: publish:true or SAPActivate(action="publish_iam"). ' +
   'edit_text_symbols: CLAS/PROG/FUGR textPart=symbols (default; one "@MaxLength:NN\\nNNN=text" per symbol, blank-line separated), selections ("PARAM=Label") or headings. CLAS: symbols only. Writes and requests whole-pool activation; a never-activated PROG still needs SAPActivate. Needs ADT textelements. ' +
   'Full per-type field reference: docs_page SAPWrite. ';
 
@@ -51,6 +52,7 @@ const SAPWRITE_BODY_BTP =
   'ENQU: SAPRead JSON in source; create needs primaryTable. Entries need explicit lockMode/parameterWanted; update refuses lockParameters=[]. Then SAPActivate. ' +
   'ENHO (BAdI impl): as ENQU; create needs enhancementSpot + badiImplementations[{name,badiDefinition,implementingClass,filter?}]; C1 BAdIs only; update replaces the list. ' +
   'Server-driven objects (discovery-gated): AFF JSON source (DTSC/DSFD/DTDC/DRTY: DDL); create/update/delete. APLO/UIAD save active; others need SAPActivate. SAJC/SAJT create require source.generalInformation.className/catalogName. ' +
+  'IAM JSON in source (saved active): AUTH/AUTH_FIELD {dataElement,checkTable?,searchHelp?}; SUSO {objectClass?,fields[],activities[]}; SIA5 {authField,isRangeSupported?}; SIA2 {restrictionFields[],authObjects[],publish?}; SIA1 {restrictions?,publish?}; SIA6 {appType,serviceBinding?,ui5AppId?,authorizations?,restrictions?,publish?}; SIA7 {catalogId,appId}; SIA8 {spaceId?,publish?}; SIA9 {roleTemplateId,catalogId}. Local publish: publish:true or SAPActivate(action="publish_iam"). ' +
   'Full per-type field reference: docs_page SAPWrite. ';
 
 // Appended to both SAPWrite descriptions (see the composition at the bottom). The schema lists every

@@ -113,6 +113,9 @@ const FRIENDLY_TYPE_ALIAS_MAP: Record<string, string> = {
   // Human-facing alias for SAP Knowledge Transfer Documents. SKTD remains the canonical
   // ADT/TADIR type; KTD is accepted so callers do not need to know SAP's technical short code.
   KTD: 'SKTD',
+  // Human-facing alias for IAM Authorization Fields (canonical TADIR type AUTH) and SUSO/B search subtype.
+  AUTH_FIELD: 'AUTH',
+  'SUSO/B': 'SUSO',
 };
 
 /**

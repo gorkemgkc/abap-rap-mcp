@@ -1024,7 +1024,7 @@ export const SAPWriteSchemaBtp = z
 
 export const SAPActivateSchema = z
   .object({
-    action: z.enum(['activate', 'publish_srvb', 'unpublish_srvb']).optional(),
+    action: z.enum(['activate', 'publish_srvb', 'unpublish_srvb', 'publish_iam']).optional(),
     name: z.string().optional(),
     type: z.string().optional(),
     group: z.string().optional(),

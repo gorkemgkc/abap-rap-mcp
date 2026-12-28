@@ -129,6 +129,7 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPActivate.activate': { scope: 'write', opType: OperationType.Activate },
   'SAPActivate.publish_srvb': { scope: 'write', opType: OperationType.Activate },
   'SAPActivate.unpublish_srvb': { scope: 'write', opType: OperationType.Activate },
+  'SAPActivate.publish_iam': { scope: 'write', opType: OperationType.Activate },
 
   // ── SAPNavigate ──────────────────────────────────────────────────
   SAPNavigate: { scope: 'read', opType: OperationType.Intelligence },

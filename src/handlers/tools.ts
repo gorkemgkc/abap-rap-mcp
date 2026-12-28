@@ -411,7 +411,7 @@ export function getToolDefinitions(
             description:
               'TABL includes structures. KTD=SKTD; MESSAGES=MSAG. ' +
               (btp ? '' : 'FTG2=FEATURE_TOGGLE. ') +
-              'SRVC: JSON model properties. SYNTAX: objectType+name. Server-driven: discovery-gated XML metadata, AFF JSON source; DTSC/DSFD/DTDC/DRTY use DDL text. ENQU: JSON. TYPE: classic TYPE-POOLS source. XSLT/VT: metadata + verbatim XML. TABL/DTI: TABLE~INDEX, prefers pending JSON. DTIX/DF: active DDL. SIA1/6/7/8/9: active IAM XML; SIAD: role-space AFF JSON. ' +
+              'SRVC: JSON model properties. SYNTAX: objectType+name. Server-driven: discovery-gated XML metadata, AFF JSON source; DTSC/DSFD/DTDC/DRTY use DDL text. ENQU: JSON. TYPE: classic TYPE-POOLS source. XSLT/VT: metadata + verbatim XML. TABL/DTI: TABLE~INDEX, prefers pending JSON. DTIX/DF: active DDL. SIA1/2/5/6/7/8/9/SUSO/AUTH(AUTH_FIELD): active IAM XML/metadata; SIAD: role-space AFF JSON. ' +
               'DESD external schema; EVTB/EVTO event binding/object; CSNM CSN model; COTA communication target; DTSC/DTDC static/dynamic cache; DSFD scalar function; UIAD launchpad descriptor; DRTY CDS type; APLO log object; SAJC/SAJT job catalog/template; RONT/NONT SAP object/node type; SFPF Adobe form object; PCFN predefined fields.',
           },
           name: { type: 'string', description: 'Repository object name' },
@@ -1006,17 +1006,18 @@ export function getToolDefinitions(
       description:
         'Activate ABAP objects, single or batch. Type codes auto-normalized. REPT (PROG/PX) targets program text pools. ' +
         'ALWAYS prefer batch activation for 2+ objects — pass an "objects" array of {type, name}: one round-trip, works for any mix (required for interdependent RAP stacks, useful for unrelated objects too). ' +
-        'publish_srvb/unpublish_srvb: publish or unpublish an OData service binding (SRVB).',
+        'publish_srvb/unpublish_srvb: publish or unpublish an OData SRVB. publish_iam: Publish Locally for IAM objects (SIA1, SIA2, SIA6, SIA8).',
       inputSchema: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
-            enum: ['activate', 'publish_srvb', 'unpublish_srvb'],
+            enum: ['activate', 'publish_srvb', 'unpublish_srvb', 'publish_iam'],
             description:
               'Action to perform. "activate" (default): activate ABAP objects. ' +
               '"publish_srvb": publish a service binding to make OData service available. ' +
-              '"unpublish_srvb": unpublish a service binding.',
+              '"unpublish_srvb": unpublish a service binding. ' +
+              '"publish_iam": publish an IAM object locally (type=SIA1|SIA2|SIA6|SIA8 + name).',
           },
           name: { type: 'string', description: 'Object name (for single activation or publish/unpublish)' },
           type: { type: 'string', description: 'Object type (PROG, CLAS, DDLS, DDLX, BDEF, SRVD, SRVB, etc.)' },

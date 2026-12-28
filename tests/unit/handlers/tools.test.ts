@@ -895,7 +895,6 @@ describe('Tool Definitions', () => {
       expect(typeEnum).not.toContain('TEXT_ELEMENTS');
       expect(typeEnum).not.toContain('VARIANTS');
       expect(typeEnum).not.toContain('SOBJ');
-      expect(typeEnum).not.toContain('AUTH');
       expect(typeEnum).not.toContain('FTG2');
       expect(typeEnum).not.toContain('FEATURE_TOGGLE');
     });
@@ -912,6 +911,11 @@ describe('Tool Definitions', () => {
       expect(typeEnum).toContain('DCLS');
       // BAdI implementations: read and written on BTP for C1-released BAdIs.
       expect(typeEnum).toContain('ENHO');
+      expect(typeEnum).toContain('AUTH');
+      expect(typeEnum).toContain('AUTH_FIELD');
+      expect(typeEnum).toContain('SUSO');
+      expect(typeEnum).toContain('SIA5');
+      expect(typeEnum).toContain('SIA2');
       expect(typeEnum).toContain('DDLX');
       expect(typeEnum).toContain('BDEF');
       expect(typeEnum).toContain('SRVD');

@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { isLocalIamCreateType } from '../../../src/adt/iam-definition-type.js';
+import { isLocalIamCreateType, LOCAL_IAM_CREATE_TYPES } from '../../../src/adt/iam-definition-type.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { isServerDrivenObjectType, SDO_TYPES } from '../../../src/adt/server-driven.js';
 import { canonicalTablType, KNOWN_BASE_TYPES, normalizeObjectType } from '../../../src/handlers/object-types.js';
@@ -123,11 +123,8 @@ describe('registry sync — JSON-Schema enums equal the registry', () => {
       'SCO3',
       'HTTP',
       'BSP_DEPLOY',
-      'SIA1',
-      'SIA6',
-      'SIA7',
-      'SIA8',
-      'SIA9',
+      ...LOCAL_IAM_CREATE_TYPES,
+      'AUTH_FIELD',
       ...SDO_TYPES,
     ]);
     const expected = typeEnum(config, 'SAPWrite').filter((type) => !excluded.has(type));

@@ -64,6 +64,7 @@ export async function createLocalIamObject(
   source?: unknown,
 ) {
   checkOperation(client.safety, OperationType.Create, 'CreateLocalIamObject');
+  if (type === 'AUTH') throw new AdtError('AUTH creation uses createCloudIamObject.');
   if (client.safety.multiTargetWrite) throw new AdtSafetyError('IAM creation requires a single-target connection.');
   if (!isIamCustomerName(name, type === 'SIA7' ? 40 : 35) || !isIamCustomerName(pkg, 30))
     throw new AdtError('Supply an exact uppercase customer object name and an explicit development package.');

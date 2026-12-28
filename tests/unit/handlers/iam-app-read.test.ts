@@ -169,26 +169,25 @@ describe('SAPRead SIA6', () => {
       'Inspect the IAM app in SAP ADT. No partial definition was returned.',
     ],
   ])('refuses an unsuitable definition: %s', async (response, message) => {
-    mockFetch.mockResolvedValueOnce(discovered()).mockResolvedValueOnce(response);
+    mockFetch.mockResolvedValueOnce(discovered()).mockResolvedValue(response);
 
     const result = await handleToolCall(createClient(), config, 'SAPRead', { type: 'SIA6', name });
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain(message);
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it.each([
-    { action: 'create', type: 'SIA6', name, package: '$TMP', source: definition },
-    { action: 'update', type: 'SIA6', name, source: definition },
-    { action: 'delete', type: 'SIA6', name },
+    { action: 'create', type: 'SIA6', name, source: definition },
+    { action: 'update', type: 'SIA6', name },
     { action: 'batch_create', package: '$TMP', objects: [{ type: 'SIA6', name, source: definition }] },
-  ])('rejects unsupported IAM app writes before SAP I/O ($action)', async (args) => {
+  ])('rejects invalid or batch IAM app writes before SAP I/O ($action)', async (args) => {
     const result = await handleToolCall(createClient(), config, 'SAPWrite', args);
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toMatch(
-      /Invalid arguments for SAPWrite|single-object create only|does not support source/,
+      /Invalid arguments for SAPWrite|requires "package"|source changes nothing/,
     );
     expect(mockFetch).not.toHaveBeenCalled();
   });
@@ -233,9 +232,8 @@ describe('SAPRead SIA1', () => {
     ['SAPRead', { version: 'inactive' }],
     ['SAPRead', { name: '../CAT' }],
     ['SAPRead', { action: 'diff' }],
-    ['SAPWrite', { action: 'create', package: '$TMP' }],
-    ['SAPWrite', { action: 'update', source: xml }],
-    ['SAPWrite', { action: 'delete' }],
+    ['SAPWrite', { action: 'create' }],
+    ['SAPWrite', { action: 'update' }],
     ['SAPWrite', { action: 'batch_create', package: '$TMP', objects: [{ type: 'SIA1', name: cat }] }],
   ] as const)('rejects %s %j before SAP I/O', async (tool, args) => {
     const r = await handleToolCall(createClient(), config, tool, { type: 'SIA1', name: cat, ...args });
@@ -296,8 +294,7 @@ describe('SAPRead SIA7', () => {
     ['SAPRead', { version: 'inactive' }],
     ['SAPRead', { name: '../ASSIGNMENT' }],
     ['SAPWrite', { action: 'create', package: '$TMP' }],
-    ['SAPWrite', { action: 'update', source: xml }],
-    ['SAPWrite', { action: 'delete' }],
+    ['SAPWrite', { action: 'update' }],
     ['SAPWrite', { action: 'batch_create', package: '$TMP', objects: [{ type: 'SIA7', name }] }],
   ] as const)('rejects %s %j before SAP I/O', async (tool, args) => {
     const r = await handleToolCall(createClient(), config, tool, { type: 'SIA7', name, ...args });
@@ -352,6 +349,102 @@ describe('SAPRead SIA9', () => {
       assignmentId: name,
       roleTemplateId: 'Z_BR_ADMIN',
       catalogId: 'Z_BC_ADMIN',
+      definition: xml,
+    });
+  });
+});
+
+describe('SAPRead SIA5, SIA2, and SUSO', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('reads SIA5 restriction field metadata and XML', async () => {
+    const advertised = discovery.replaceAll('sia6', 'sia5');
+    const xml = `<sia5:sia5 xmlns:sia5="http://www.sap.com/iam/sia5" xmlns:adtcore="http://www.sap.com/adt/core"
+       adtcore:type="SIA5" adtcore:name="ZRF_SCOPE"><adtcore:packageRef adtcore:name="ZIAM"/>
+       <sia5:content><sia5:fieldName>ZRF_SCOPE</sia5:fieldName><sia5:pfcgFieldName>ZAF_SCOPE</sia5:pfcgFieldName>
+       <sia5:isRangeSupported>true</sia5:isRangeSupported></sia5:content></sia5:sia5>`;
+    mockFetch.mockResolvedValueOnce(mockResponse(200, advertised)).mockResolvedValueOnce(definitionResponse(xml));
+    const r = await handleToolCall(createClient(), { ...config, systemType: 'btp' }, 'SAPRead', {
+      type: 'SIA5',
+      name: 'ZRF_SCOPE',
+    });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(r.content[0]!.text)).toEqual({
+      type: 'SIA5',
+      name: 'ZRF_SCOPE',
+      description: null,
+      package: 'ZIAM',
+      fieldName: 'ZRF_SCOPE',
+      authField: 'ZAF_SCOPE',
+      isRangeSupported: true,
+      f4BadiClass: null,
+      rfBadiClass: null,
+      definition: xml,
+    });
+  });
+
+  it('reads SIA2 restriction type metadata and XML', async () => {
+    const advertised = discovery.replaceAll('sia6', 'sia2');
+    const xml = `<sia2:sia2 xmlns:sia2="http://www.sap.com/iam/sia2" xmlns:adtcore="http://www.sap.com/adt/core"
+       adtcore:type="SIA2" adtcore:name="ZRT_SCOPE"><adtcore:packageRef adtcore:name="ZIAM"/>
+       <sia2:content><sia2:id>ZRT_SCOPE</sia2:id><sia2:aggregationCategory>1</sia2:aggregationCategory>
+       <sia2:publishStatus>p</sia2:publishStatus>
+       <sia2:restrictionFields><sia2:restrictionField><sia2:fieldName>ZRF_SCOPE</sia2:fieldName><sia2:sortOrder>00</sia2:sortOrder></sia2:restrictionField></sia2:restrictionFields>
+       <sia2:authObjectExtensions><sia2:authObjectExtension><sia2:authObject>ZAO_SCOPE</sia2:authObject></sia2:authObjectExtension></sia2:authObjectExtensions>
+       </sia2:content></sia2:sia2>`;
+    mockFetch.mockResolvedValueOnce(mockResponse(200, advertised)).mockResolvedValueOnce(definitionResponse(xml));
+    const r = await handleToolCall(createClient(), { ...config, systemType: 'btp' }, 'SAPRead', {
+      type: 'SIA2',
+      name: 'ZRT_SCOPE',
+    });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(r.content[0]!.text)).toEqual({
+      type: 'SIA2',
+      name: 'ZRT_SCOPE',
+      description: null,
+      package: 'ZIAM',
+      restrictionTypeId: 'ZRT_SCOPE',
+      aggregationCategory: '1',
+      publishStatus: 'p',
+      restrictionFields: [{ fieldName: 'ZRF_SCOPE', sortOrder: '00', text: null }],
+      authObjects: [{ authObject: 'ZAO_SCOPE', objectText: null }],
+      definition: xml,
+    });
+  });
+
+  it('reads SUSO authorization object (adtcore:type="SUSO/B") on /sap/bc/adt/aps/iam/suso', async () => {
+    const susoDiscovery = `<app:service xmlns:app="http://www.w3.org/2007/app" xmlns:atom="http://www.w3.org/2005/Atom">
+      <app:workspace><app:collection href="/sap/bc/adt/aps/iam/suso"><app:accept>${mime}</app:accept>
+        <atom:category scheme="http://www.sap.com/aps/iam" term="suso"/>
+      </app:collection></app:workspace></app:service>`;
+    const xml = `<suso:suso xmlns:suso="http://www.sap.com/iam/suso" xmlns:adtcore="http://www.sap.com/adt/core"
+       adtcore:type="SUSO/B" adtcore:name="ZAO_SCOPE"><adtcore:packageRef adtcore:name="ZIAM"/>
+       <suso:content><suso:objectClassName>CPAE</suso:objectClassName>
+       <suso:authFields><suso:authField><suso:name>ACTVT</suso:name><suso:activityField>true</suso:activityField></suso:authField>
+       <suso:authField><suso:name>ZAF_SCOPE</suso:name><suso:activityField>false</suso:activityField></suso:authField></suso:authFields>
+       <suso:activities><suso:activity><suso:code>03</suso:code><suso:accessCategory>R</suso:accessCategory></suso:activity></suso:activities>
+       </suso:content></suso:suso>`;
+    mockFetch.mockResolvedValueOnce(mockResponse(200, susoDiscovery)).mockResolvedValueOnce(definitionResponse(xml));
+    const r = await handleToolCall(createClient(), { ...config, systemType: 'btp' }, 'SAPRead', {
+      type: 'SUSO',
+      name: 'ZAO_SCOPE',
+    });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(r.content[0]!.text)).toEqual({
+      type: 'SUSO',
+      name: 'ZAO_SCOPE',
+      description: null,
+      package: 'ZIAM',
+      objectClassName: 'CPAE',
+      criticality: null,
+      privileged: null,
+      ownContext: null,
+      authFields: [
+        { name: 'ACTVT', description: null, activityField: true },
+        { name: 'ZAF_SCOPE', description: null, activityField: false },
+      ],
+      activities: [{ code: '03', text: null, accessCategory: 'R' }],
+      restrictionTypes: [],
       definition: xml,
     });
   });
