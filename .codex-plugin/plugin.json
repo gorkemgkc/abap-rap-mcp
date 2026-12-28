@@ -1,6 +1,6 @@
 {
   "name": "abap-rap-mcp",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin: 12 MCP tools, 22 SAP/RAP skills, multi-system hot-reload, and browser SSO.",
   "author": {
     "name": "Görkem Gökçe",
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "ABAP Cloud & RAP (SAP ADT)",
     "shortDescription": "SAP S/4HANA Cloud & RAP development via ADT.",
-    "longDescription": "12 multi-system MCP tools and 22 SAP/ABAP/RAP skills covering CDS, RAP BOs, service & maintenance generators (SMBC), Adobe Forms (SFPF), Launchpad Space/Page/IAM (UIST, UIPG, UIAD, SIA1/6/7/8/9, SIAD), ATC Clean Core checks, ABAP Unit, SQL data preview, and transports.",
+    "longDescription": "12 multi-system MCP tools and 22 SAP/ABAP/RAP skills covering CDS, RAP BOs, service & maintenance generators (SMBC), Adobe Forms (SFPF), Launchpad Space/Page & full IAM Authorizations (AUTH/AUTH_FIELD, SUSO, SIA5, SIA2, SIA1/6/7/8/9, SIAD, UIST, UIPG, UIAD + publish_iam), ATC Clean Core checks, ABAP Unit, SQL data preview, and transports.",
     "developerName": "Görkem Gökçe",
     "category": "Developer Tools",
     "capabilities": [

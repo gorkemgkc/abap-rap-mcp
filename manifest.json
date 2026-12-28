@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "abap-rap-mcp",
   "display_name": "ABAP Cloud & RAP (SAP ADT)",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT MCP Server with multi-system hot-reload and browser SSO.",
   "author": {
     "name": "Görkem Gökçe",

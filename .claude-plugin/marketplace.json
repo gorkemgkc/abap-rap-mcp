@@ -10,7 +10,7 @@
     {
       "name": "abap-rap-mcp",
       "description": "End-to-end SAP S/4HANA Public Cloud, BTP ABAP Environment & on-premise RAP/ADT plugin: 12 MCP tools, 22 SAP/RAP skills, multi-system hot-reload, and browser SSO.",
-      "version": "1.11.0",
+      "version": "1.12.0",
       "source": "."
     }
   ]

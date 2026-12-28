@@ -175,7 +175,43 @@ Example local configuration for a single SAP S/4HANA Cloud Public Edition system
 }
 ```
 
-### Create IAM App + Business Catalog + Assignment & Publish (`SIA6`, `SIA1`, `SIA7`)
+### Author Full IAM & Authorization Stack + Publish Locally (`AUTH_FIELD`, `SUSO`, `SIA5`, `SIA2`, `SIA6`, `SIA1`, `SIA7`, `publish_iam`)
+```json
+{
+  "action": "create",
+  "type": "AUTH_FIELD",
+  "name": "ZAF_PLANT",
+  "package": "ZMY_PKG",
+  "source": "{\"dataElement\":\"ZDE_PLANT\"}"
+}
+```
+```json
+{
+  "action": "create",
+  "type": "SUSO",
+  "name": "ZAO_PLANT",
+  "package": "ZMY_PKG",
+  "source": "{\"fields\":[\"ACTVT\",\"ZAF_PLANT\"],\"activities\":[\"01\",\"02\",\"03\"]}"
+}
+```
+```json
+{
+  "action": "create",
+  "type": "SIA5",
+  "name": "ZRF_PLANT",
+  "package": "ZMY_PKG",
+  "source": "{\"authField\":\"ZAF_PLANT\",\"isRangeSupported\":true}"
+}
+```
+```json
+{
+  "action": "create",
+  "type": "SIA2",
+  "name": "ZRT_PLANT",
+  "package": "ZMY_PKG",
+  "source": "{\"restrictionFields\":[\"ZRF_PLANT\"],\"authObjects\":[\"ZAO_PLANT\"],\"publish\":true}"
+}
+```
 ```json
 {
   "action": "create",
@@ -183,9 +219,13 @@ Example local configuration for a single SAP S/4HANA Cloud Public Edition system
   "name": "ZMY_APP_EXT",
   "package": "ZMY_PKG",
   "transport": "DEVK900123",
-  "source": "{\"appType\":\"EXT\",\"serviceBinding\":\"ZUI_MY_APP_O4\",\"ui5AppId\":\"ZMY_FIORI_APP\",\"publish\":true}"
+  "source": "{\"appType\":\"EXT\",\"serviceBinding\":\"ZUI_MY_APP_O4\",\"ui5AppId\":\"ZMY_FIORI_APP\",\"restrictions\":[\"ZRT_PLANT\"],\"authorizations\":[{\"authObject\":\"ZAO_PLANT\",\"activities\":[\"01\",\"02\",\"03\"]}],\"publish\":true}"
 }
 ```
+- Standalone **Publish Locally** (`SIA1`, `SIA2`, `SIA6`, `SIA8`):
+  ```json
+  { "action": "publish_iam", "type": "SIA1", "name": "ZBC_MY_CATALOG" }
+  ```
 
 ### Create ABAP Cloud Form Object + Bind `SRVD` + Upload `.xdp` Layout (`SFPF`)
 ```json

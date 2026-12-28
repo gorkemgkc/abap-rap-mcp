@@ -1,6 +1,6 @@
 {
   "name": "abap-rap-mcp",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "mcpName": "io.github.gorkemgkc/abap-rap-mcp",
   "description": "abap-rap-mcp — End-to-End SAP S/4HANA Cloud & RAP MCP Server for ABAP Development Tools (ADT)",
   "author": "Görkem Gökçe",
